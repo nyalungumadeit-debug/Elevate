@@ -43,6 +43,7 @@ export async function POST(request: Request) {
     }
 
     const data = JSON.parse(body)
+    console.log('WHATSAPP WEBHOOK PAYLOAD:', JSON.stringify(data))
 
     for (const entry of data.entry ?? []) {
       for (const change of entry.changes ?? []) {
