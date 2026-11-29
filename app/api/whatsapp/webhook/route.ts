@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'crypto'
 import OpenAI from 'openai'
+import { createClient } from '@supabase/supabase-js'
 
 export async function GET(request: Request) {
   const url = new URL(request.url)
@@ -48,9 +49,19 @@ export async function POST(request: Request) {
     const apiKey = process.env.OPENAI_API_KEY?.trim()
     const accessToken = process.env.WHATSAPP_ACCESS_TOKEN?.trim()
     const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim()
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim()
+    const supabaseSecret = process.env.SUPABASE_SECRET_KEY?.trim()
+    const userId = process.env.NEXAFLOW_TEST_USER_ID?.trim()
 
-    if (!apiKey || !accessToken || !phoneNumberId) {
-      console.error('WhatsApp AI configuration is incomplete.')
+    if (
+      !apiKey ||
+      !accessToken ||
+      !phoneNumberId ||
+      !supabaseUrl ||
+      !supabaseSecret ||
+      !userId
+    ) {
+      console.error('WhatsApp or Supabase configuration is incomplete.')
       return Response.json({ success: true })
     }
 
@@ -60,19 +71,26 @@ export async function POST(request: Request) {
       maxRetries: 1,
     })
 
+    const supabase = createClient(supabaseUrl, supabaseSecret, {
+      auth: {
+        autoRefreshToken: false,
+        persistSession: false,
+      },
+    })
+
     for (const entry of data.entry ?? []) {
       for (const change of entry.changes ?? []) {
         for (const message of change.value?.messages ?? []) {
           const customerNumber = message.from
           const customerMessage = message.text?.body
+          const whatsappMessageId = message.id
 
           console.log('INCOMING WHATSAPP MESSAGE:', {
             from: customerNumber,
             type: message.type,
-            id: message.id,
+            id: whatsappMessageId,
           })
 
-          // Only process incoming text messages.
           if (
             message.type !== 'text' ||
             !customerNumber ||
@@ -82,12 +100,78 @@ export async function POST(request: Request) {
           }
 
           try {
-            // 1. Generate the AI response.
+            // 1. Find or create this customer's conversation.
+            const { data: conversation, error: conversationError } =
+              await supabase
+                .from('whatsapp_conversations')
+                .upsert(
+                  {
+                    user_id: userId,
+                    customer_phone: customerNumber,
+                    updated_at: new Date().toISOString(),
+                  },
+                  {
+                    onConflict: 'user_id,customer_phone',
+                  }
+                )
+                .select('id')
+                .single()
+
+            if (conversationError || !conversation) {
+              throw new Error(
+                `Conversation error: ${conversationError?.message}`
+              )
+            }
+
+            // 2. Save the incoming customer message.
+            const { error: incomingError } = await supabase
+              .from('whatsapp_messages')
+              .insert({
+                conversation_id: conversation.id,
+                direction: 'incoming',
+                message_text: customerMessage.trim(),
+                whatsapp_message_id: whatsappMessageId ?? null,
+              })
+
+            // Ignore a message Meta has already delivered.
+            if (incomingError?.code === '23505') {
+              console.log('DUPLICATE WHATSAPP MESSAGE SKIPPED.')
+              continue
+            }
+
+            if (incomingError) {
+              throw new Error(
+                `Incoming message save failed: ${incomingError.message}`
+              )
+            }
+
+            // 3. Retrieve the customer's last 20 messages.
+            const { data: history, error: historyError } = await supabase
+              .from('whatsapp_messages')
+              .select('direction, message_text')
+              .eq('conversation_id', conversation.id)
+              .order('created_at', { ascending: false })
+              .limit(20)
+
+            if (historyError) {
+              throw new Error(
+                `Conversation history error: ${historyError.message}`
+              )
+            }
+
+            const transcript = (history ?? [])
+              .reverse()
+              .map((item) =>
+                `${item.direction === 'incoming' ? 'Customer' : 'NexaFlow AI'}: ${item.message_text}`
+              )
+              .join('\n')
+
+            // 4. Generate a reply using conversation history.
             const completion = await openai.responses.create({
               model: 'gpt-6-luna',
               instructions:
-                'You are NexaFlow AI, a professional customer service assistant. Write friendly, helpful and professional replies to customer WhatsApp messages. Keep replies concise and conversational. Never invent prices, promises, availability or business policies. If information is missing, ask one relevant follow-up question.',
-              input: customerMessage.trim(),
+                'You are NexaFlow AI, a professional customer service assistant. Use the conversation history to remember what the customer has already said and maintain context. Respond naturally and conversationally. Avoid asking questions the customer has already answered. Keep replies concise. Never invent prices, promises, availability or business policies. If information is missing, ask one relevant follow-up question.',
+              input: transcript,
               max_output_tokens: 300,
             })
 
@@ -99,7 +183,7 @@ export async function POST(request: Request) {
 
             console.log('WHATSAPP AI RESPONSE GENERATED.')
 
-            // 2. Send the AI response to the customer.
+            // 5. Send the AI response to the customer.
             const whatsappResult = await fetch(
               `https://graph.facebook.com/v26.0/${phoneNumberId}/messages`,
               {
@@ -139,10 +223,35 @@ export async function POST(request: Request) {
               )
             }
 
-            console.log(
-              'WHATSAPP AI REPLY SENT:',
+            // 6. Save the successful AI reply.
+            const outgoingMessageId =
               whatsappData.messages?.[0]?.id
-            )
+
+            const { error: outgoingError } = await supabase
+              .from('whatsapp_messages')
+              .insert({
+                conversation_id: conversation.id,
+                direction: 'outgoing',
+                message_text: aiResponse,
+                whatsapp_message_id: outgoingMessageId ?? null,
+              })
+
+            if (outgoingError) {
+              console.error(
+                'AI REPLY HISTORY SAVE ERROR:',
+                outgoingError.message
+              )
+            }
+
+            await supabase
+              .from('whatsapp_conversations')
+              .update({
+                updated_at: new Date().toISOString(),
+              })
+              .eq('id', conversation.id)
+
+            console.log('WHATSAPP AI REPLY SENT:', outgoingMessageId)
+            console.log('WHATSAPP CONVERSATION MEMORY SAVED.')
           } catch (error) {
             console.error(
               'WHATSAPP AI REPLY ERROR:',
