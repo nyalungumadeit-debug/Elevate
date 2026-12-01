@@ -59,8 +59,8 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID
-    const accessToken = process.env.WHATSAPP_ACCESS_TOKEN
+    const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim()
+    const accessToken = process.env.WHATSAPP_ACCESS_TOKEN?.trim()
 
     if (!phoneNumberId || !accessToken) {
       return NextResponse.json(
@@ -69,6 +69,33 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    // Ask Meta which WhatsApp number this Phone Number ID belongs to.
+    const senderDetailsResponse = await fetch(
+      `https://graph.facebook.com/v26.0/${phoneNumberId}?fields=display_phone_number,verified_name`,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      }
+    )
+
+    const senderDetails = await senderDetailsResponse.json()
+
+    if (!senderDetailsResponse.ok) {
+      console.error('Meta sender details error:', senderDetails)
+
+      return NextResponse.json(
+        {
+          error: 'Unable to verify the WhatsApp sender number.',
+          metaError: senderDetails.error?.message,
+          code: senderDetails.error?.code,
+        },
+        { status: 400 }
+      )
+    }
+
+    // Send the manual WhatsApp message.
     const whatsappResponse = await fetch(
       `https://graph.facebook.com/v26.0/${phoneNumberId}/messages`,
       {
@@ -92,20 +119,20 @@ export async function POST(request: NextRequest) {
     const whatsappResult = await whatsappResponse.json()
 
     if (!whatsappResponse.ok) {
-  console.error('Full Meta WhatsApp error:', whatsappResult)
+      console.error('Full Meta WhatsApp error:', whatsappResult)
 
-  return NextResponse.json(
-    {
-      error: whatsappResult.error?.message,
-      code: whatsappResult.error?.code,
-      type: whatsappResult.error?.type,
-      subcode: whatsappResult.error?.error_subcode,
-      details: whatsappResult.error?.error_data,
-      fbtrace_id: whatsappResult.error?.fbtrace_id,
-    },
-    { status: 400 }
-  )
-}
+      return NextResponse.json(
+        {
+          error: whatsappResult.error?.message,
+          code: whatsappResult.error?.code,
+          type: whatsappResult.error?.type,
+          subcode: whatsappResult.error?.error_subcode,
+          details: whatsappResult.error?.error_data,
+          fbtrace_id: whatsappResult.error?.fbtrace_id,
+        },
+        { status: 400 }
+      )
+    }
 
     // Automatically hand the conversation over to a human.
     const { error: handoverError } = await admin
@@ -151,9 +178,11 @@ export async function POST(request: NextRequest) {
     }
 
     return NextResponse.json({
-  success: true,
-  senderPhoneNumberId: phoneNumberId,
-})
+      success: true,
+      senderPhoneNumberId: phoneNumberId,
+      senderDetails,
+      metaResponse: whatsappResult,
+    })
   } catch (error) {
     console.error('WhatsApp send error:', error)
 
