@@ -69,33 +69,7 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // Ask Meta which WhatsApp number this Phone Number ID belongs to.
-    const senderDetailsResponse = await fetch(
-      `https://graph.facebook.com/v26.0/${phoneNumberId}?fields=display_phone_number,verified_name`,
-      {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      }
-    )
-
-    const senderDetails = await senderDetailsResponse.json()
-
-    if (!senderDetailsResponse.ok) {
-      console.error('Meta sender details error:', senderDetails)
-
-      return NextResponse.json(
-        {
-          error: 'Unable to verify the WhatsApp sender number.',
-          metaError: senderDetails.error?.message,
-          code: senderDetails.error?.code,
-        },
-        { status: 400 }
-      )
-    }
-
-    // Send the manual WhatsApp message.
+    // Send the WhatsApp message first.
     const whatsappResponse = await fetch(
       `https://graph.facebook.com/v26.0/${phoneNumberId}/messages`,
       {
@@ -177,10 +151,45 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    // Check Meta's sender details after sending.
+    // A diagnostic failure must never block a successful send.
+    let senderDetails = null
+    let senderDiagnosticError = null
+
+    try {
+      const senderDetailsResponse = await fetch(
+        `https://graph.facebook.com/v26.0/${phoneNumberId}?fields=display_phone_number,verified_name`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        }
+      )
+
+      const senderDetailsResult = await senderDetailsResponse.json()
+
+      if (senderDetailsResponse.ok) {
+        senderDetails = senderDetailsResult
+      } else {
+        senderDiagnosticError =
+          senderDetailsResult.error?.message ?? 'Sender lookup failed.'
+        console.error('Meta sender details error:', senderDetailsResult)
+      }
+    } catch (diagnosticError) {
+      senderDiagnosticError =
+        diagnosticError instanceof Error
+          ? diagnosticError.message
+          : 'Sender lookup failed.'
+
+      console.error('Sender diagnostic failed:', diagnosticError)
+    }
+
     return NextResponse.json({
       success: true,
       senderPhoneNumberId: phoneNumberId,
       senderDetails,
+      senderDiagnosticError,
       metaResponse: whatsappResult,
     })
   } catch (error) {
