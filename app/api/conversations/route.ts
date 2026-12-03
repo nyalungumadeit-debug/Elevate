@@ -1,0 +1,244 @@
+import { NextResponse } from 'next/server'
+import { createClient, type User } from '@supabase/supabase-js'
+
+type AuthResult =
+  | { user: User; error: null }
+  | { user: null; error: string }
+
+function getAuthClient(token: string) {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim()
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim()
+
+  if (!url || !anonKey) {
+    throw new Error('Supabase configuration is missing.')
+  }
+
+  return createClient(url, anonKey, {
+    global: {
+      headers: { Authorization: `Bearer ${token}` },
+    },
+  })
+}
+
+async function getAuthenticatedUser(
+  request: Request
+): Promise<AuthResult> {
+  const authorization = request.headers.get('authorization')
+
+  if (!authorization?.startsWith('Bearer ')) {
+    return { user: null, error: 'Please sign in.' }
+  }
+
+  const token = authorization.slice(7)
+  const supabase = getAuthClient(token)
+  const { data, error } = await supabase.auth.getUser(token)
+
+  if (error || !data.user) {
+    return {
+      user: null,
+      error: error?.message || 'Authentication failed.',
+    }
+  }
+
+  return { user: data.user, error: null }
+}
+
+function getAdminClient() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim()
+  const secretKey = process.env.SUPABASE_SECRET_KEY?.trim()
+
+  if (!url || !secretKey) {
+    throw new Error('Supabase server configuration is missing.')
+  }
+
+  return createClient(url, secretKey, {
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
+    },
+  })
+}
+
+export async function GET(request: Request) {
+  try {
+    const auth = await getAuthenticatedUser(request)
+
+    if (!auth.user) {
+      return NextResponse.json(
+        { error: auth.error },
+        { status: 401 }
+      )
+    }
+
+    const admin = getAdminClient()
+    const { searchParams } = new URL(request.url)
+    const conversationId = searchParams.get('conversationId')
+
+    if (conversationId) {
+      const { data: conversation, error: conversationError } =
+        await admin
+          .from('whatsapp_conversations')
+          .select('id')
+          .eq('id', conversationId)
+          .eq('user_id', auth.user.id)
+          .maybeSingle()
+
+      if (conversationError) {
+        return NextResponse.json(
+          { error: conversationError.message },
+          { status: 500 }
+        )
+      }
+
+      if (!conversation) {
+        return NextResponse.json(
+          { error: 'Conversation not found.' },
+          { status: 404 }
+        )
+      }
+
+      const { data: messages, error: messagesError } = await admin
+        .from('whatsapp_messages')
+        .select('id, conversation_id, direction, message_text, created_at')
+        .eq('conversation_id', conversationId)
+        .order('created_at', { ascending: true })
+
+      if (messagesError) {
+        return NextResponse.json(
+          { error: messagesError.message },
+          { status: 500 }
+        )
+      }
+
+      return NextResponse.json({ messages: messages ?? [] })
+    }
+
+    const { data: conversations, error: conversationsError } =
+      await admin
+        .from('whatsapp_conversations')
+        .select(
+          'id, user_id, customer_phone, created_at, updated_at, handling_mode'
+        )
+        .eq('user_id', auth.user.id)
+        .order('updated_at', { ascending: false })
+
+    if (conversationsError) {
+      console.error('CONVERSATIONS QUERY ERROR:', conversationsError)
+      return NextResponse.json(
+        { error: conversationsError.message },
+        { status: 500 }
+      )
+    }
+
+    if (!conversations?.length) {
+      return NextResponse.json({ conversations: [] })
+    }
+
+    const conversationIds = conversations.map((item) => item.id)
+
+    const { data: messages, error: messagesError } = await admin
+      .from('whatsapp_messages')
+      .select('id, conversation_id, direction, message_text, created_at')
+      .in('conversation_id', conversationIds)
+      .order('created_at', { ascending: false })
+      .limit(500)
+
+    if (messagesError) {
+      return NextResponse.json(
+        { error: messagesError.message },
+        { status: 500 }
+      )
+    }
+
+    const latestMessages = new Map<string, (typeof messages)[number]>()
+    const messageCounts = new Map<string, number>()
+
+    for (const message of messages ?? []) {
+      const id = message.conversation_id
+
+      if (!latestMessages.has(id)) {
+        latestMessages.set(id, message)
+      }
+
+      messageCounts.set(id, (messageCounts.get(id) ?? 0) + 1)
+    }
+
+    const result = conversations.map((conversation) => ({
+      ...conversation,
+      latestMessage: latestMessages.get(conversation.id) ?? null,
+      messageCount: messageCounts.get(conversation.id) ?? 0,
+    }))
+
+    return NextResponse.json({ conversations: result })
+  } catch (error) {
+    console.error('CONVERSATIONS API ERROR:', error)
+
+    return NextResponse.json(
+      { error: 'Unable to load conversations.' },
+      { status: 500 }
+    )
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const auth = await getAuthenticatedUser(request)
+
+    if (!auth.user) {
+      return NextResponse.json(
+        { error: auth.error },
+        { status: 401 }
+      )
+    }
+
+    const body = await request.json()
+    const conversationId = body?.conversationId
+    const action = body?.action
+
+    if (!conversationId || action !== 'resume_ai') {
+      return NextResponse.json(
+        { error: 'Invalid conversation action.' },
+        { status: 400 }
+      )
+    }
+
+    const admin = getAdminClient()
+
+    const { data: conversation, error } = await admin
+      .from('whatsapp_conversations')
+      .update({
+        handling_mode: 'ai',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', conversationId)
+      .eq('user_id', auth.user.id)
+      .select('id, handling_mode')
+      .maybeSingle()
+
+    if (error) {
+      return NextResponse.json(
+        { error: error.message },
+        { status: 500 }
+      )
+    }
+
+    if (!conversation) {
+      return NextResponse.json(
+        { error: 'Conversation not found.' },
+        { status: 404 }
+      )
+    }
+
+    return NextResponse.json({
+      success: true,
+      conversation,
+    })
+  } catch (error) {
+    console.error('RESUME AI ERROR:', error)
+
+    return NextResponse.json(
+      { error: 'Unable to resume AI handling.' },
+      { status: 500 }
+    )
+  }
+}

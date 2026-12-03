@@ -100,29 +100,41 @@ export async function POST(request: Request) {
           }
 
           try {
-            // 1. Find or create this customer's conversation.
-            const { data: conversation, error: conversationError } =
-              await supabase
-                .from('whatsapp_conversations')
-                .upsert(
-                  {
-                    user_id: userId,
-                    customer_phone: customerNumber,
-                    updated_at: new Date().toISOString(),
-                  },
-                  {
-                    onConflict: 'user_id,customer_phone',
-                  }
-                )
-                .select('id')
-                .single()
+           // 1. Find or create this customer's conversation.
+const { data: existingConversation, error: lookupError } =
+  await supabase
+    .from('whatsapp_conversations')
+    .select('id, handling_mode')
+    .eq('user_id', userId)
+    .eq('customer_phone', customerNumber)
+    .maybeSingle()
 
-            if (conversationError || !conversation) {
-              throw new Error(
-                `Conversation error: ${conversationError?.message}`
-              )
-            }
+if (lookupError) {
+  throw new Error(`Conversation lookup error: ${lookupError.message}`)
+}
 
+let conversation = existingConversation
+
+if (!conversation) {
+  const { data: newConversation, error: createError } =
+    await supabase
+      .from('whatsapp_conversations')
+      .insert({
+        user_id: userId,
+        customer_phone: customerNumber,
+        updated_at: new Date().toISOString(),
+      })
+      .select('id, handling_mode')
+      .single()
+
+  if (createError || !newConversation) {
+    throw new Error(
+      `Conversation creation error: ${createError?.message}`
+    )
+  }
+
+  conversation = newConversation
+}
             // 2. Save the incoming customer message.
             const { error: incomingError } = await supabase
               .from('whatsapp_messages')
@@ -144,7 +156,19 @@ export async function POST(request: Request) {
                 `Incoming message save failed: ${incomingError.message}`
               )
             }
+// Update the conversation activity timestamp.
+            await supabase
+              .from('whatsapp_conversations')
+              .update({
+                updated_at: new Date().toISOString(),
+              })
+              .eq('id', conversation.id)
 
+            // Pause AI replies when a human is handling the conversation.
+            if (conversation.handling_mode === 'human') {
+              console.log('AI PAUSED: HUMAN HANDLING THIS CONVERSATION.')
+              continue
+            }
             // 3. Retrieve the customer's last 20 messages.
             const { data: history, error: historyError } = await supabase
               .from('whatsapp_messages')

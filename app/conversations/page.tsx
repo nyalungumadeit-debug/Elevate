@@ -1,0 +1,903 @@
+﻿'use client'
+import Sidebar from '../components/Sidebar'
+
+import { useEffect, useState, useCallback } from 'react'
+import type { CSSProperties, KeyboardEvent } from 'react'
+import Link from 'next/link'
+import { supabase } from '../supabase'
+
+type Message = {
+  id: string
+  conversation_id: string
+  direction: 'incoming' | 'outgoing'
+  message_text: string
+  created_at: string
+}
+
+type Conversation = {
+  id: string
+  customer_phone: string
+  created_at: string
+  updated_at: string
+  handling_mode: 'ai' | 'human'
+  latestMessage: Message | null
+  messageCount: number
+}
+
+function formatDate(date: string) {
+  return new Intl.DateTimeFormat('en-ZA', {
+    timeZone: 'Africa/Johannesburg',
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(new Date(date))
+}
+
+export default function ConversationsPage() {
+  const [conversations, setConversations] = useState<Conversation[]>([])
+  const [messages, setMessages] = useState<Message[]>([])
+  const [selectedId, setSelectedId] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [messageLoading, setMessageLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [refreshing, setRefreshing] = useState(false)
+  const [messageDraft, setMessageDraft] = useState('')
+  const [sending, setSending] = useState(false)
+  const [resuming, setResuming] = useState(false)
+  const [notice, setNotice] = useState('')
+
+  const loadConversations = useCallback(async () => {
+    try {
+      setError('')
+
+      const { data, error: sessionError } =
+        await supabase.auth.getSession()
+
+      if (sessionError || !data.session) {
+        throw new Error('Please sign in to view conversations.')
+      }
+
+      const response = await fetch('/api/conversations', {
+        headers: {
+          Authorization: `Bearer ${data.session.access_token}`,
+        },
+        cache: 'no-store',
+      })
+
+      const result = await response.json()
+
+      if (!response.ok) {
+        throw new Error(result.error || 'Unable to load conversations.')
+      }
+
+      const loaded: Conversation[] = result.conversations ?? []
+      setConversations(loaded)
+
+      if (loaded.length > 0) {
+        setSelectedId((current) =>
+          loaded.some((item) => item.id === current)
+            ? current
+            : loaded[0].id
+        )
+      } else {
+        setSelectedId('')
+        setMessages([])
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Unable to load conversations.'
+      )
+    } finally {
+      setLoading(false)
+      setRefreshing(false)
+    }
+  }, [])
+
+  const loadMessages = useCallback(async (conversationId: string) => {
+    if (!conversationId) return
+
+    setMessageLoading(true)
+
+    try {
+      const { data, error: sessionError } =
+        await supabase.auth.getSession()
+
+      if (sessionError || !data.session) {
+        throw new Error('Please sign in again.')
+      }
+
+      const response = await fetch(
+        `/api/conversations?conversationId=${encodeURIComponent(conversationId)}`,
+        {
+          headers: {
+            Authorization: `Bearer ${data.session.access_token}`,
+          },
+          cache: 'no-store',
+        }
+      )
+
+      const result = await response.json()
+
+      if (!response.ok) {
+        throw new Error(result.error || 'Unable to load messages.')
+      }
+
+      setMessages(result.messages ?? [])
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Unable to load messages.'
+      )
+      setMessages([])
+    } finally {
+      setMessageLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    loadConversations()
+  }, [loadConversations])
+
+  useEffect(() => {
+    if (selectedId) {
+      loadMessages(selectedId)
+    }
+  }, [selectedId, loadMessages])
+
+  async function handleRefresh() {
+    setRefreshing(true)
+    await loadConversations()
+
+    if (selectedId) {
+      await loadMessages(selectedId)
+    }
+  }
+
+  async function handleSendMessage() {
+    const message = messageDraft.trim()
+
+    if (!message || !selectedId || sending) return
+
+    setSending(true)
+    setError('')
+    setNotice('')
+
+    try {
+      const { data, error: sessionError } =
+        await supabase.auth.getSession()
+
+      if (sessionError || !data.session) {
+        throw new Error('Please sign in again.')
+      }
+
+      const response = await fetch('/api/whatsapp/send', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${data.session.access_token}`,
+        },
+        body: JSON.stringify({
+          conversationId: selectedId,
+          message,
+        }),
+      })
+
+      const result = await response.json()
+
+      if (!response.ok) {
+        throw new Error(result.error || 'Unable to send message.')
+      }
+
+      setMessageDraft('')
+      setNotice('Message sent. AI is now paused for this conversation.')
+
+      await loadMessages(selectedId)
+      await loadConversations()
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Unable to send message.'
+      )
+    } finally {
+      setSending(false)
+    }
+  }
+
+  async function handleResumeAI() {
+    if (!selectedId || resuming) return
+
+    setResuming(true)
+    setError('')
+    setNotice('')
+
+    try {
+      const { data, error: sessionError } =
+        await supabase.auth.getSession()
+
+      if (sessionError || !data.session) {
+        throw new Error('Please sign in again.')
+      }
+
+      const response = await fetch('/api/conversations', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${data.session.access_token}`,
+        },
+        body: JSON.stringify({
+          conversationId: selectedId,
+          action: 'resume_ai',
+        }),
+      })
+
+      const result = await response.json()
+
+      if (!response.ok) {
+        throw new Error(result.error || 'Unable to resume AI.')
+      }
+
+      await loadConversations()
+
+      setNotice('AI has been resumed. NexaFlow will handle future incoming messages automatically.')
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Unable to resume AI.'
+      )
+    } finally {
+      setResuming(false)
+    }
+  }
+
+  function handleMessageKeyDown(
+    event: KeyboardEvent<HTMLTextAreaElement>
+  ) {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault()
+      handleSendMessage()
+    }
+  }
+
+  const selectedConversation = conversations.find(
+    (item) => item.id === selectedId
+  )
+
+  return (
+    <main style={styles.page}>
+      <Sidebar active="/conversations" />
+
+      <section style={styles.content}>
+        <header style={styles.header}>
+          <div>
+            <a href="/" style={styles.backLink}>
+              â† Back to Dashboard
+            </a>
+
+            <h1 style={styles.heading}>WhatsApp Conversations</h1>
+
+            <p style={styles.subtitle}>
+              View customer conversations and manage AI or human replies.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleRefresh}
+            disabled={refreshing || loading}
+            style={styles.refreshButton}
+          >
+            {refreshing ? 'Refreshing...' : 'â†» Refresh'}
+          </button>
+        </header>
+
+        <div style={styles.stats}>
+          <div style={styles.statCard}>
+            <p style={styles.statLabel}>Total Conversations</p>
+            <h2 style={styles.statNumber}>{conversations.length}</h2>
+          </div>
+
+          <div style={styles.statCard}>
+            <p style={styles.statLabel}>Total Messages</p>
+            <h2 style={styles.statNumber}>
+              {conversations.reduce(
+                (total, item) => total + item.messageCount,
+                0
+              )}
+            </h2>
+          </div>
+
+          <div style={styles.statCard}>
+            <p style={styles.statLabel}>AI Active</p>
+            <h2 style={styles.statNumber}>
+              {conversations.filter(
+                (item) => item.handling_mode === 'ai'
+              ).length}
+            </h2>
+          </div>
+
+          <div style={styles.statCard}>
+            <p style={styles.statLabel}>Human Handling</p>
+            <h2 style={styles.statNumber}>
+              {conversations.filter(
+                (item) => item.handling_mode === 'human'
+              ).length}
+            </h2>
+          </div>
+        </div>
+
+        {error && <p style={styles.error}>{error}</p>}
+        {notice && <p style={styles.notice}>{notice}</p>}
+
+        <section style={styles.chatLayout}>
+          <div style={styles.conversationPanel}>
+            <div style={styles.panelHeader}>
+              <h2 style={styles.panelHeading}>Customers</h2>
+              <span style={styles.countBadge}>{conversations.length}</span>
+            </div>
+
+            {loading ? (
+              <p style={styles.emptyText}>Loading conversations...</p>
+            ) : conversations.length === 0 ? (
+              <p style={styles.emptyText}>
+                No WhatsApp conversations found yet.
+              </p>
+            ) : (
+              conversations.map((conversation) => (
+                <button
+                  type="button"
+                  key={conversation.id}
+                  onClick={() => {
+                    setSelectedId(conversation.id)
+                    setNotice('')
+                    setError('')
+                  }}
+                  style={{
+                    ...styles.conversationItem,
+                    ...(selectedId === conversation.id
+                      ? styles.selectedConversation
+                      : {}),
+                  }}
+                >
+                  <div style={styles.customerTop}>
+                    <strong style={styles.customerPhone}>
+                      {conversation.customer_phone}
+                    </strong>
+                    <span style={styles.messageCount}>
+                      {conversation.messageCount} messages
+                    </span>
+                  </div>
+
+                  <p style={styles.preview}>
+                    {conversation.latestMessage
+                      ? `${conversation.latestMessage.direction === 'incoming' ? 'Customer: ' : 'Outgoing: '}${conversation.latestMessage.message_text}`
+                      : 'No messages yet.'}
+                  </p>
+
+                  <div style={styles.customerBottom}>
+                    <span style={styles.date}>
+                      {formatDate(conversation.updated_at)}
+                    </span>
+
+                    <span
+                      style={
+                        conversation.handling_mode === 'human'
+                          ? styles.humanBadge
+                          : styles.aiBadge
+                      }
+                    >
+                      {conversation.handling_mode === 'human'
+                        ? 'Human'
+                        : 'AI Active'}
+                    </span>
+                  </div>
+                </button>
+              ))
+            )}
+          </div>
+
+          <div style={styles.messagePanel}>
+            {selectedConversation ? (
+              <>
+                <div style={styles.chatHeader}>
+                  <div>
+                    <h2 style={styles.chatTitle}>
+                      {selectedConversation.customer_phone}
+                    </h2>
+                    <p style={styles.chatSubtitle}>
+                      WhatsApp conversation
+                    </p>
+                  </div>
+
+                  <div style={styles.statusControls}>
+                    <span
+                      style={
+                        selectedConversation.handling_mode === 'human'
+                          ? styles.humanBadge
+                          : styles.aiBadge
+                      }
+                    >
+                      {selectedConversation.handling_mode === 'human'
+                        ? 'Human Handling'
+                        : 'AI Active'}
+                    </span>
+
+                    {selectedConversation.handling_mode === 'human' && (
+                      <button
+                        type="button"
+                        onClick={handleResumeAI}
+                        disabled={resuming}
+                        style={{
+                          ...styles.resumeButton,
+                          opacity: resuming ? 0.6 : 1,
+                          cursor: resuming ? 'not-allowed' : 'pointer',
+                        }}
+                      >
+                        {resuming ? 'Resuming...' : 'Resume AI'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div style={styles.messageArea}>
+                  {messageLoading ? (
+                    <p style={styles.emptyText}>Loading messages...</p>
+                  ) : messages.length === 0 ? (
+                    <p style={styles.emptyText}>
+                      No messages in this conversation.
+                    </p>
+                  ) : (
+                    messages.map((message) => (
+                      <div
+                        key={message.id}
+                        style={{
+                          ...styles.messageRow,
+                          justifyContent:
+                            message.direction === 'outgoing'
+                              ? 'flex-end'
+                              : 'flex-start',
+                        }}
+                      >
+                        <div
+                          style={{
+                            ...styles.messageBubble,
+                            ...(message.direction === 'outgoing'
+                              ? styles.outgoingBubble
+                              : styles.incomingBubble),
+                          }}
+                        >
+                          <span style={styles.sender}>
+                            {message.direction === 'incoming'
+                              ? 'CUSTOMER'
+                              : 'NEXAFLOW'}
+                          </span>
+
+                          <p style={styles.messageText}>
+                            {message.message_text}
+                          </p>
+
+                          <span style={styles.messageDate}>
+                            {formatDate(message.created_at)}
+                          </span>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <div style={styles.replyArea}>
+                  <p style={styles.replyLabel}>MANUAL REPLY</p>
+
+                  <div style={styles.replyControls}>
+                    <textarea
+                      value={messageDraft}
+                      onChange={(event) =>
+                        setMessageDraft(event.target.value)
+                      }
+                      onKeyDown={handleMessageKeyDown}
+                      placeholder="Type your WhatsApp message..."
+                      disabled={sending}
+                      rows={2}
+                      style={styles.messageInput}
+                    />
+
+                    <button
+                      type="button"
+                      onClick={handleSendMessage}
+                      disabled={!messageDraft.trim() || sending}
+                      style={{
+                        ...styles.sendButton,
+                        opacity:
+                          !messageDraft.trim() || sending ? 0.5 : 1,
+                        cursor:
+                          !messageDraft.trim() || sending
+                            ? 'not-allowed'
+                            : 'pointer',
+                      }}
+                    >
+                      {sending ? 'Sending...' : 'Send'}
+                    </button>
+                  </div>
+
+                  <p style={styles.replyHint}>
+                    Press Enter to send. Shift + Enter for a new line.
+                  </p>
+                </div>
+
+                <div style={styles.chatFooter}>
+                  {selectedConversation.handling_mode === 'human'
+                    ? 'AI automatic replies are paused. You are handling this conversation manually. Select Resume AI when you are ready to hand it back.'
+                    : 'AI automatic replies are active. Sending a manual reply will pause AI for this conversation.'}
+                </div>
+              </>
+            ) : (
+              <div style={styles.noSelection}>
+                <h2 style={styles.chatTitle}>Your conversations</h2>
+                <p style={styles.emptyText}>
+                  {loading
+                    ? 'Loading your conversations...'
+                    : 'Select a customer on the left to view their messages.'}
+                </p>
+              </div>
+            )}
+          </div>
+        </section>
+      </section>
+    </main>
+  )
+}
+
+const styles: Record<string, CSSProperties> = {
+  page: {
+    minHeight: '100vh',
+    display: 'flex',
+    background: '#080d19',
+    color: '#ffffff',
+    fontFamily: 'Arial, sans-serif',
+  },
+  sidebar: {
+    width: '240px',
+    flexShrink: 0,
+    background: '#0d1525',
+    borderRight: '1px solid #1d293d',
+    padding: '30px 20px',
+    boxSizing: 'border-box',
+  },
+  logo: {
+    fontSize: '23px',
+    margin: '0 0 50px',
+  },
+  logoAI: {
+    color: '#3985ff',
+  },
+  menuLabel: {
+    color: '#71819b',
+    fontSize: '11px',
+    letterSpacing: '1.5px',
+    marginBottom: '15px',
+  },
+  navLink: {
+    display: 'block',
+    color: '#aab6c9',
+    textDecoration: 'none',
+    padding: '13px',
+    borderRadius: '8px',
+    marginBottom: '8px',
+  },
+  activeLink: {
+    display: 'block',
+    color: '#ffffff',
+    background: '#1d3760',
+    textDecoration: 'none',
+    padding: '13px',
+    borderRadius: '8px',
+    marginBottom: '8px',
+  },
+  content: {
+    flex: 1,
+    minWidth: 0,
+    padding: '35px',
+  },
+  header: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: '20px',
+    marginBottom: '30px',
+  },
+  heading: {
+    fontSize: '30px',
+    margin: '12px 0 8px',
+  },
+  subtitle: {
+    color: '#8d9bb1',
+    margin: 0,
+  },
+  backLink: {
+    color: '#5c9aff',
+    textDecoration: 'none',
+  },
+  refreshButton: {
+    padding: '12px 18px',
+    background: '#2878ed',
+    color: '#ffffff',
+    border: 'none',
+    borderRadius: '7px',
+    fontSize: '14px',
+    fontWeight: 600,
+    cursor: 'pointer',
+  },
+  stats: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: '18px',
+    marginBottom: '25px',
+  },
+  statCard: {
+    background: '#111a2b',
+    border: '1px solid #1d293d',
+    padding: '20px 24px',
+    borderRadius: '12px',
+    minWidth: '190px',
+  },
+  statLabel: {
+    color: '#9aa9bf',
+    margin: '0 0 10px',
+  },
+  statNumber: {
+    fontSize: '28px',
+    margin: 0,
+  },
+  chatLayout: {
+    display: 'grid',
+    gridTemplateColumns: 'minmax(260px, 340px) minmax(0, 1fr)',
+    minHeight: '560px',
+    background: '#111a2b',
+    border: '1px solid #1d293d',
+    borderRadius: '12px',
+    overflow: 'hidden',
+  },
+  conversationPanel: {
+    borderRight: '1px solid #1d293d',
+    minWidth: 0,
+  },
+  panelHeader: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '12px',
+    padding: '22px',
+    borderBottom: '1px solid #1d293d',
+  },
+  panelHeading: {
+    margin: 0,
+    fontSize: '18px',
+  },
+  countBadge: {
+    background: '#1d3760',
+    color: '#9dc5ff',
+    padding: '4px 9px',
+    borderRadius: '20px',
+    fontSize: '12px',
+  },
+  conversationItem: {
+    display: 'block',
+    width: '100%',
+    textAlign: 'left',
+    padding: '18px',
+    color: '#ffffff',
+    background: 'transparent',
+    border: 'none',
+    borderBottom: '1px solid #1d293d',
+    cursor: 'pointer',
+  },
+  selectedConversation: {
+    background: '#192b46',
+    borderLeft: '3px solid #3985ff',
+  },
+  customerTop: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    gap: '8px',
+  },
+  customerPhone: {
+    fontSize: '14px',
+  },
+  customerBottom: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: '8px',
+  },
+  messageCount: {
+    fontSize: '11px',
+    color: '#8193ae',
+  },
+  preview: {
+    color: '#aab6c9',
+    fontSize: '13px',
+    lineHeight: 1.5,
+    margin: '10px 0',
+    overflowWrap: 'anywhere',
+  },
+  date: {
+    color: '#71819b',
+    fontSize: '11px',
+  },
+  aiBadge: {
+    display: 'inline-block',
+    color: '#4ade80',
+    background: '#123426',
+    borderRadius: '20px',
+    padding: '7px 11px',
+    fontSize: '11px',
+    fontWeight: 600,
+    whiteSpace: 'nowrap',
+  },
+  humanBadge: {
+    display: 'inline-block',
+    color: '#fbbf24',
+    background: '#493512',
+    borderRadius: '20px',
+    padding: '7px 11px',
+    fontSize: '11px',
+    fontWeight: 600,
+    whiteSpace: 'nowrap',
+  },
+  messagePanel: {
+    minWidth: 0,
+    display: 'flex',
+    flexDirection: 'column',
+  },
+  chatHeader: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: '12px',
+    padding: '20px 24px',
+    borderBottom: '1px solid #1d293d',
+  },
+  chatTitle: {
+    fontSize: '18px',
+    margin: '0 0 5px',
+  },
+  chatSubtitle: {
+    color: '#8193ae',
+    fontSize: '12px',
+    margin: 0,
+  },
+  statusControls: {
+    display: 'flex',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: '10px',
+  },
+  resumeButton: {
+    padding: '9px 14px',
+    background: '#2878ed',
+    color: '#ffffff',
+    border: 'none',
+    borderRadius: '7px',
+    fontSize: '12px',
+    fontWeight: 600,
+  },
+  messageArea: {
+    flex: 1,
+    padding: '24px',
+    minHeight: '390px',
+    maxHeight: '600px',
+    overflowY: 'auto',
+  },
+  messageRow: {
+    display: 'flex',
+    marginBottom: '18px',
+  },
+  messageBubble: {
+    maxWidth: '75%',
+    padding: '13px 16px',
+    borderRadius: '12px',
+    overflowWrap: 'anywhere',
+  },
+  incomingBubble: {
+    background: '#1a273b',
+    border: '1px solid #2b3b53',
+  },
+  outgoingBubble: {
+    background: '#173d70',
+    border: '1px solid #285995',
+  },
+  sender: {
+    color: '#9dc5ff',
+    fontSize: '10px',
+    fontWeight: 700,
+    letterSpacing: '1px',
+  },
+  messageText: {
+    color: '#ffffff',
+    fontSize: '14px',
+    lineHeight: 1.6,
+    whiteSpace: 'pre-wrap',
+    margin: '8px 0',
+  },
+  messageDate: {
+    display: 'block',
+    color: '#a5b5ca',
+    fontSize: '10px',
+    textAlign: 'right',
+  },
+  replyArea: {
+    padding: '16px 20px',
+    borderTop: '1px solid #1d293d',
+    background: '#0d1728',
+  },
+  replyLabel: {
+    color: '#9dc5ff',
+    fontSize: '10px',
+    fontWeight: 700,
+    letterSpacing: '1.2px',
+    margin: '0 0 10px',
+  },
+  replyControls: {
+    display: 'flex',
+    alignItems: 'stretch',
+    gap: '10px',
+  },
+  messageInput: {
+    flex: 1,
+    minWidth: 0,
+    resize: 'vertical',
+    padding: '12px',
+    background: '#111a2b',
+    border: '1px solid #30415c',
+    borderRadius: '8px',
+    color: '#ffffff',
+    fontSize: '14px',
+    fontFamily: 'Arial, sans-serif',
+    outline: 'none',
+  },
+  sendButton: {
+    padding: '0 24px',
+    background: '#2878ed',
+    color: '#ffffff',
+    border: 'none',
+    borderRadius: '8px',
+    fontSize: '14px',
+    fontWeight: 600,
+  },
+  replyHint: {
+    color: '#71819b',
+    fontSize: '11px',
+    margin: '8px 0 0',
+  },
+  chatFooter: {
+    padding: '15px 20px',
+    borderTop: '1px solid #1d293d',
+    color: '#8193ae',
+    fontSize: '12px',
+    lineHeight: 1.6,
+  },
+  noSelection: {
+    margin: 'auto',
+    textAlign: 'center',
+    padding: '30px',
+  },
+  emptyText: {
+    color: '#9aa9bf',
+    padding: '18px',
+    fontSize: '14px',
+  },
+  error: {
+    color: '#f87171',
+    background: '#351a24',
+    border: '1px solid #713044',
+    borderRadius: '8px',
+    padding: '12px 16px',
+    marginBottom: '18px',
+  },
+  notice: {
+    color: '#4ade80',
+    background: '#123426',
+    border: '1px solid #245b40',
+    borderRadius: '8px',
+    padding: '12px 16px',
+    marginBottom: '18px',
+  },
+}

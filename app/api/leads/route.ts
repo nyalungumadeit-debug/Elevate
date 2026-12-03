@@ -148,8 +148,9 @@ export async function POST(request: Request) {
       })
 
       aiResponse = completion.output_text?.trim() || null
+
       console.log('OPENAI RESPONSE STATUS:', completion.status)
-console.log('OPENAI INCOMPLETE DETAILS:', completion.incomplete_details)
+      console.log('OPENAI INCOMPLETE DETAILS:', completion.incomplete_details)
 
       if (!aiResponse) {
         throw new Error('OpenAI returned an empty response.')
@@ -187,7 +188,30 @@ console.log('OPENAI INCOMPLETE DETAILS:', completion.incomplete_details)
       )
     }
 
-    // 3. Send the AI response to your Resend test email
+    // 3. Automatically create a pending follow-up
+    let followUpCreated = false
+    let followUpError: string | null = null
+
+    const { data: followUp, error: followUpInsertError } =
+      await auth.supabase
+        .from('lead_follow_ups')
+        .insert([{
+          user_id: auth.user.id,
+          lead_id: lead.id,
+          status: 'Pending',
+        }])
+        .select()
+        .single()
+
+    if (followUpInsertError) {
+      followUpError = followUpInsertError.message
+      console.error('FOLLOW-UP CREATION ERROR:', followUpError)
+    } else {
+      followUpCreated = Boolean(followUp)
+      console.log('FOLLOW-UP CREATED:', followUp?.id)
+    }
+
+    // 4. Send the AI response to your Resend test email
     let emailSent = false
     let emailError: string | null = null
 
@@ -241,7 +265,7 @@ NexaFlow AI`,
       emailError = 'Email not sent because AI response generation failed.'
     }
 
-    // 4. Send the AI response to your own WhatsApp test number
+    // 5. Send the AI response to your own WhatsApp test number
     let whatsappSent = false
     let whatsappError: string | null = null
 
@@ -320,13 +344,15 @@ NexaFlow AI`,
       whatsappError = 'WhatsApp message not sent because AI generation failed.'
     }
 
-    // 5. Return clear results
+    // 6. Return clear results
     return NextResponse.json(
       {
         message: 'Lead saved successfully.',
         lead,
         aiGenerated: Boolean(aiResponse),
         aiError,
+        followUpCreated,
+        followUpError,
         emailSent,
         emailError,
         whatsappSent,

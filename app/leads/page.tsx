@@ -1,4 +1,5 @@
-'use client'
+﻿'use client'
+import Sidebar from '../components/Sidebar'
 
 import { useEffect, useState } from 'react'
 import type { FormEvent, CSSProperties } from 'react'
@@ -16,6 +17,14 @@ type Lead = {
   created_at: string
 }
 
+const leadStatuses = [
+  'New',
+  'Qualified',
+  'Contacted',
+  'Converted',
+  'Lost',
+]
+
 export default function LeadsPage() {
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -24,7 +33,9 @@ export default function LeadsPage() {
   const [leads, setLeads] = useState<Lead[]>([])
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+  const [statusError, setStatusError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [updatingLeadId, setUpdatingLeadId] = useState<string | null>(null)
 
   useEffect(() => {
     async function loadLeads() {
@@ -104,28 +115,63 @@ export default function LeadsPage() {
     }
   }
 
+  async function handleStatusChange(
+    leadId: string,
+    newStatus: string
+  ) {
+    setStatusError('')
+    setMessage('')
+    setUpdatingLeadId(leadId)
+
+    try {
+      const { data, error: sessionError } =
+        await supabase.auth.getSession()
+
+      if (sessionError || !data.session) {
+        throw new Error('Please sign in before updating a lead.')
+      }
+
+      const response = await fetch(`/api/leads/${leadId}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${data.session.access_token}`,
+        },
+        body: JSON.stringify({ status: newStatus }),
+      })
+
+      const result = await response.json()
+
+      if (!response.ok) {
+        throw new Error(result.error || 'Unable to update lead status.')
+      }
+
+      setLeads((currentLeads) =>
+        currentLeads.map((lead) =>
+          lead.id === leadId ? result.lead : lead
+        )
+      )
+
+      setMessage('Lead status updated successfully.')
+    } catch (err) {
+      setStatusError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to update lead status.'
+      )
+    } finally {
+      setUpdatingLeadId(null)
+    }
+  }
+
   return (
     <main style={styles.page}>
-      <aside style={styles.sidebar}>
-        <h2 style={styles.logo}>
-          NexaFlow <span style={styles.logoAI}>AI</span>
-        </h2>
-
-        <p style={styles.menuLabel}>MAIN MENU</p>
-
-        <Link href="/" style={styles.navLink}>
-          Dashboard
-        </Link>
-
-        <Link href="/leads" style={styles.activeLink}>
-          Lead Management
-        </Link>
-      </aside>
+      <Sidebar active="/leads" />
 
       <section style={styles.content}>
         <header style={styles.header}>
           <Link href="/" style={styles.backLink}>
-            ← Back to Dashboard
+            â† Back to Dashboard
           </Link>
 
           <div>
@@ -146,6 +192,13 @@ export default function LeadsPage() {
             <p style={styles.statLabel}>New Leads</p>
             <h2 style={styles.statNumber}>
               {leads.filter((lead) => lead.status === 'New').length}
+            </h2>
+          </div>
+
+          <div style={styles.statCard}>
+            <p style={styles.statLabel}>Qualified Leads</p>
+            <h2 style={styles.statNumber}>
+              {leads.filter((lead) => lead.status === 'Qualified').length}
             </h2>
           </div>
         </div>
@@ -217,6 +270,10 @@ export default function LeadsPage() {
         <section style={styles.card}>
           <h2 style={styles.cardHeading}>Recent Leads</h2>
 
+          {statusError && (
+            <p style={styles.error}>{statusError}</p>
+          )}
+
           {leads.length === 0 ? (
             <p style={styles.emptyText}>
               No leads found for this account yet.
@@ -245,7 +302,31 @@ export default function LeadsPage() {
                       <td style={styles.aiResponse}>
                         {lead.ai_response || 'No AI response available.'}
                       </td>
-                      <td style={styles.td}>{lead.status}</td>
+                      <td style={styles.td}>
+                        <select
+                          style={styles.statusSelect}
+                          value={lead.status}
+                          disabled={updatingLeadId === lead.id}
+                          onChange={(event) =>
+                            handleStatusChange(
+                              lead.id,
+                              event.target.value
+                            )
+                          }
+                        >
+                          {leadStatuses.map((status) => (
+                            <option key={status} value={status}>
+                              {status}
+                            </option>
+                          ))}
+                        </select>
+
+                        {updatingLeadId === lead.id && (
+                          <p style={styles.updatingText}>
+                            Saving...
+                          </p>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -407,13 +488,28 @@ const styles: Record<string, CSSProperties> = {
     cursor: 'pointer',
     alignSelf: 'flex-start',
   },
+  statusSelect: {
+    padding: '9px',
+    background: '#0b1424',
+    color: '#ffffff',
+    border: '1px solid #34445e',
+    borderRadius: '7px',
+    fontSize: '13px',
+    minWidth: '120px',
+    cursor: 'pointer',
+  },
+  updatingText: {
+    color: '#9aa9bf',
+    fontSize: '12px',
+    margin: '6px 0 0',
+  },
   success: {
     color: '#4ade80',
     margin: 0,
   },
   error: {
     color: '#f87171',
-    margin: 0,
+    margin: '0 0 12px',
   },
   emptyText: {
     color: '#9aa9bf',

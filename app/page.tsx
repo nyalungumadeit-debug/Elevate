@@ -1,4 +1,5 @@
-'use client'
+﻿'use client'
+import Sidebar from './components/Sidebar'
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
@@ -28,7 +29,8 @@ const features = [
     number: '04',
     title: 'Automated Follow-ups',
     description: 'Automatically follow up with potential customers.',
-    available: false,
+    href: '/follow-ups',
+    available: true,
   },
   {
     number: '05',
@@ -46,6 +48,13 @@ const features = [
 
 export default function Dashboard() {
   const [totalLeads, setTotalLeads] = useState<number | null>(null)
+  const [qualifiedLeads, setQualifiedLeads] = useState<number | null>(null)
+  const [totalAppointments, setTotalAppointments] = useState<number | null>(null)
+  const [totalSales, setTotalSales] = useState<number | null>(null)
+  const [revenueReceived, setRevenueReceived] = useState<number | null>(null)
+  const [outstandingAmount, setOutstandingAmount] = useState<number | null>(null)
+  const [convertedLeads, setConvertedLeads] = useState<number | null>(null)
+  const [conversionRate, setConversionRate] = useState<number | null>(null)
   const [dashboardError, setDashboardError] = useState('')
 
   useEffect(() => {
@@ -55,29 +64,82 @@ export default function Dashboard() {
       try {
         const { data, error } = await supabase.auth.getSession()
 
-        if (error) {
-          throw new Error(error.message)
-        }
-
+        if (error) throw new Error(error.message)
         if (!data.session) {
-          if (active) {
-            setDashboardError('Please sign in to view your dashboard.')
-          }
-          return
+          throw new Error('Please sign in to view your dashboard.')
         }
 
-        const response = await fetch('/api/leads', {
-          headers: {
-            Authorization: `Bearer ${data.session.access_token}`,
-          },
-        })
+        const accessToken = data.session.access_token
+        const headers = {
+          Authorization: `Bearer ${accessToken}`,
+        }
 
+        const response = await fetch('/api/leads', { headers })
         const result = await response.json()
 
-        console.log('LEADS API RESPONSE:', JSON.stringify(result))
+        if (!response.ok) {
+          throw new Error(result.error || 'Unable to load dashboard information.')
+        }
+
+        if (typeof result.totalLeads !== 'number' || !Array.isArray(result.leads)) {
+          throw new Error('The leads API returned an invalid response.')
+        }
+
+        const appointmentsResponse = await fetch('/api/appointments', { headers })
+        const appointmentsResult = await appointmentsResponse.json()
+
+        if (!appointmentsResponse.ok) {
+          throw new Error(appointmentsResult.error || 'Unable to load appointments.')
+        }
+
+        if (typeof appointmentsResult.totalAppointments !== 'number') {
+          throw new Error('The appointments API returned an invalid response.')
+        }
+
+        const salesResponse = await fetch('/api/sales', { headers })
+        const salesResult = await salesResponse.json()
+
+        if (!salesResponse.ok) {
+          throw new Error(salesResult.error || 'Unable to load sales information.')
+        }
+
+        if (
+          typeof salesResult.totalSales !== 'number' ||
+          typeof salesResult.revenueReceived !== 'number' ||
+          typeof salesResult.outstandingAmount !== 'number' ||
+          !Array.isArray(salesResult.sales)
+        ) {
+          throw new Error('The sales API returned an invalid response.')
+        }
+
+        const qualifiedCount = result.leads.filter(
+          (lead: { status?: string }) => lead.status === 'Qualified'
+        ).length
+
+        const convertedLeadIds = new Set<string>(
+          salesResult.sales
+            .filter(
+              (sale: { lead_id?: string | null }) =>
+                typeof sale.lead_id === 'string' && sale.lead_id.length > 0
+            )
+            .map((sale: { lead_id: string }) => sale.lead_id)
+        )
+
+        const convertedLeadCount = convertedLeadIds.size
+        const calculatedConversionRate =
+          result.totalLeads > 0
+            ? (convertedLeadCount / result.totalLeads) * 100
+            : 0
 
         if (active) {
-          setTotalLeads(result.totalLeads ?? 0)
+          setTotalLeads(result.totalLeads)
+          setQualifiedLeads(qualifiedCount)
+          setTotalAppointments(appointmentsResult.totalAppointments)
+          setTotalSales(salesResult.totalSales)
+          setRevenueReceived(salesResult.revenueReceived)
+          setOutstandingAmount(salesResult.outstandingAmount)
+          setConvertedLeads(convertedLeadCount)
+          setConversionRate(calculatedConversionRate)
           setDashboardError('')
         }
       } catch (error) {
@@ -89,6 +151,14 @@ export default function Dashboard() {
               ? error.message
               : 'Unable to load dashboard information.'
           )
+          setTotalLeads(null)
+          setQualifiedLeads(null)
+          setTotalAppointments(null)
+          setTotalSales(null)
+          setRevenueReceived(null)
+          setOutstandingAmount(null)
+          setConvertedLeads(null)
+          setConversionRate(null)
         }
       }
     }
@@ -100,61 +170,73 @@ export default function Dashboard() {
     }
   }, [])
 
+  const formatCurrency = (amount: number | null) => {
+    if (amount === null) return 'â€”'
+
+    return new Intl.NumberFormat('en-ZA', {
+      style: 'currency',
+      currency: 'ZAR',
+      minimumFractionDigits: 2,
+    }).format(amount)
+  }
+
   return (
     <main style={styles.page}>
-      <aside style={styles.sidebar}>
-        <h2 style={styles.logo}>
-          NexaFlow <span style={styles.logoAI}>AI</span>
-        </h2>
-
-        <p style={styles.menuLabel}>MAIN MENU</p>
-
-        <Link href="/" style={styles.activeLink}>
-          Dashboard
-        </Link>
-
-        <Link href="/leads" style={styles.navLink}>
-          Lead Management
-        </Link>
-      </aside>
+      <Sidebar active="/" />
 
       <section style={styles.content}>
         <header style={styles.header}>
           <div>
             <h1 style={styles.heading}>Dashboard</h1>
-            <p style={styles.subtitle}>
-              Welcome to your NexaFlow AI workspace.
-            </p>
+            <p style={styles.subtitle}>Welcome to your NexaFlow AI workspace.</p>
           </div>
         </header>
 
         {dashboardError && (
-          <div style={styles.errorMessage}>
-            {dashboardError}
-          </div>
+          <div style={styles.errorMessage}>{dashboardError}</div>
         )}
 
         <section style={styles.stats}>
           <div style={styles.statCard}>
             <p style={styles.statLabel}>Total Leads</p>
-            <h2 style={styles.statNumber}>
-              {totalLeads === null ? '—' : totalLeads}
-            </h2>
+            <h2 style={styles.statNumber}>{totalLeads ?? 'â€”'}</h2>
           </div>
 
           <div style={styles.statCard}>
             <p style={styles.statLabel}>Qualified Leads</p>
-            <h2 style={styles.statNumber}>—</h2>
+            <h2 style={styles.statNumber}>{qualifiedLeads ?? 'â€”'}</h2>
           </div>
 
           <div style={styles.statCard}>
             <p style={styles.statLabel}>Appointments</p>
-            <h2 style={styles.statNumber}>—</h2>
+            <h2 style={styles.statNumber}>{totalAppointments ?? 'â€”'}</h2>
           </div>
 
           <div style={styles.statCard}>
-            <p style={styles.statLabel}>Revenue</p>
-            <h2 style={styles.statNumber}>—</h2>
+            <p style={styles.statLabel}>Total Sales</p>
+            <h2 style={styles.statNumber}>{formatCurrency(totalSales)}</h2>
+          </div>
+
+          <div style={styles.statCard}>
+            <p style={styles.statLabel}>Revenue Received</p>
+            <h2 style={styles.statNumber}>{formatCurrency(revenueReceived)}</h2>
+          </div>
+
+          <div style={styles.statCard}>
+            <p style={styles.statLabel}>Outstanding</p>
+            <h2 style={styles.statNumber}>{formatCurrency(outstandingAmount)}</h2>
+          </div>
+
+          <div style={styles.statCard}>
+            <p style={styles.statLabel}>Converted Leads</p>
+            <h2 style={styles.statNumber}>{convertedLeads ?? 'â€”'}</h2>
+          </div>
+
+          <div style={styles.statCard}>
+            <p style={styles.statLabel}>Conversion Rate</p>
+            <h2 style={styles.statNumber}>
+              {conversionRate === null ? 'â€”' : `${conversionRate.toFixed(1)}%`}
+            </h2>
           </div>
         </section>
 
@@ -167,26 +249,16 @@ export default function Dashboard() {
           <div style={styles.featureGrid}>
             {features.map((feature) => (
               <div key={feature.number} style={styles.featureCard}>
-                <span style={styles.featureNumber}>
-                  {feature.number}
-                </span>
-
-                <h3 style={styles.featureTitle}>
-                  {feature.title}
-                </h3>
-
-                <p style={styles.featureDescription}>
-                  {feature.description}
-                </p>
+                <span style={styles.featureNumber}>{feature.number}</span>
+                <h3 style={styles.featureTitle}>{feature.title}</h3>
+                <p style={styles.featureDescription}>{feature.description}</p>
 
                 {feature.available && feature.href ? (
                   <Link href={feature.href} style={styles.featureLink}>
-                    Open feature →
+                    Open feature â†’
                   </Link>
                 ) : (
-                  <span style={styles.comingSoon}>
-                    Coming soon
-                  </span>
+                  <span style={styles.comingSoon}>Coming soon</span>
                 )}
               </div>
             ))}
@@ -217,9 +289,7 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: '23px',
     margin: '0 0 50px',
   },
-  logoAI: {
-    color: '#3985ff',
-  },
+  logoAI: { color: '#3985ff' },
   menuLabel: {
     color: '#71819b',
     fontSize: '11px',
@@ -243,22 +313,10 @@ const styles: Record<string, React.CSSProperties> = {
     borderRadius: '8px',
     marginBottom: '8px',
   },
-  content: {
-    flex: 1,
-    minWidth: 0,
-    padding: '35px',
-  },
-  header: {
-    marginBottom: '35px',
-  },
-  heading: {
-    fontSize: '30px',
-    margin: '0 0 8px',
-  },
-  subtitle: {
-    color: '#8d9bb1',
-    margin: 0,
-  },
+  content: { flex: 1, minWidth: 0, padding: '35px' },
+  header: { marginBottom: '35px' },
+  heading: { fontSize: '30px', margin: '0 0 8px' },
+  subtitle: { color: '#8d9bb1', margin: 0 },
   errorMessage: {
     background: '#351b25',
     border: '1px solid #713344',
@@ -284,18 +342,9 @@ const styles: Record<string, React.CSSProperties> = {
     margin: '0 0 12px',
     fontSize: '14px',
   },
-  statNumber: {
-    fontSize: '30px',
-    margin: 0,
-  },
-  sectionHeading: {
-    fontSize: '22px',
-    margin: '0 0 8px',
-  },
-  sectionSubtitle: {
-    color: '#8d9bb1',
-    margin: '0 0 22px',
-  },
+  statNumber: { fontSize: '30px', margin: 0 },
+  sectionHeading: { fontSize: '22px', margin: '0 0 8px' },
+  sectionSubtitle: { color: '#8d9bb1', margin: '0 0 22px' },
   featureGrid: {
     display: 'grid',
     gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))',
@@ -313,10 +362,7 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: '13px',
     fontWeight: 700,
   },
-  featureTitle: {
-    fontSize: '18px',
-    margin: '16px 0 9px',
-  },
+  featureTitle: { fontSize: '18px', margin: '16px 0 9px' },
   featureDescription: {
     color: '#9aa9bf',
     fontSize: '14px',
