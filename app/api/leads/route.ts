@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server'
+import { after, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import OpenAI from 'openai'
 import { Resend } from 'resend'
@@ -96,6 +96,162 @@ export async function GET(request: Request) {
   }
 }
 
+async function processLeadInBackground(
+  supabase: ReturnType<typeof getSupabaseClient>,
+  lead: {
+    id: string
+    name: string
+    email: string
+    phone: string
+    enquiry: string
+  }
+) {
+  let aiResponse: string
+
+  try {
+    const apiKey = process.env.OPENAI_API_KEY?.trim()
+
+    if (!apiKey) {
+      throw new Error('OPENAI_API_KEY is missing.')
+    }
+
+    const openai = new OpenAI({
+      apiKey,
+      timeout: 60000,
+      maxRetries: 1,
+    })
+
+    const completion = await openai.responses.create({
+      model: 'gpt-6-luna',
+      instructions:
+        'You are NexaFlow AI, a professional customer service assistant. Write friendly, helpful and professional replies to customer enquiries. Address the customer by their name. Keep replies concise. Never invent prices, promises, availability or business policies. If information is missing, ask one relevant follow-up question.',
+      input: `Customer name: ${lead.name}\nCustomer enquiry: ${lead.enquiry}`,
+      max_output_tokens: 300,
+    })
+
+    aiResponse = completion.output_text?.trim() || ''
+
+    if (!aiResponse) {
+      throw new Error('OpenAI returned an empty response.')
+    }
+
+    const { error: updateError } = await supabase
+      .from('leads')
+      .update({ ai_response: aiResponse })
+      .eq('id', lead.id)
+
+    if (updateError) {
+      throw new Error(
+        `Unable to save AI response: ${updateError.message}`
+      )
+    }
+
+    console.log('AI RESPONSE SAVED FOR LEAD:', lead.id)
+  } catch (error) {
+    console.error(
+      'BACKGROUND AI GENERATION ERROR:',
+      error instanceof Error ? error.message : error
+    )
+    return
+  }
+
+  try {
+    const resendKey = process.env.RESEND_API_KEY?.trim()
+    const testEmail = process.env.RESEND_TEST_EMAIL?.trim()
+
+    if (!resendKey || !testEmail) {
+      throw new Error('Resend configuration is incomplete.')
+    }
+
+    const resend = new Resend(resendKey)
+
+    const result = await resend.emails.send({
+      from: 'NexaFlow AI <onboarding@resend.dev>',
+      to: [testEmail],
+      subject: `AI response for ${lead.name}`,
+      text: `Hello ${lead.name},
+
+Thank you for your enquiry.
+
+Your enquiry:
+${lead.enquiry}
+
+Our AI-generated response:
+${aiResponse}
+
+Kind regards,
+NexaFlow AI`,
+    })
+
+    if (result.error) {
+      throw new Error(result.error.message)
+    }
+
+    console.log('RESEND EMAIL ACCEPTED:', result.data?.id)
+  } catch (error) {
+    console.error(
+      'BACKGROUND EMAIL ERROR:',
+      error instanceof Error ? error.message : error
+    )
+  }
+
+  try {
+    const accessToken = process.env.WHATSAPP_ACCESS_TOKEN?.trim()
+    const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim()
+    const testRecipient = process.env.WHATSAPP_TEST_RECIPIENT?.trim()
+
+    if (!accessToken || !phoneNumberId || !testRecipient) {
+      throw new Error('WhatsApp configuration is incomplete.')
+    }
+
+    const whatsappResult = await fetch(
+      `https://graph.facebook.com/v26.0/${phoneNumberId}/messages`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          messaging_product: 'whatsapp',
+          recipient_type: 'individual',
+          to: testRecipient,
+          type: 'text',
+          text: { body: aiResponse },
+        }),
+      }
+    )
+
+    const responseText = await whatsappResult.text()
+
+    let whatsappData: any
+
+    try {
+      whatsappData = JSON.parse(responseText)
+    } catch {
+      throw new Error(
+        `WhatsApp returned an unexpected response (HTTP ${whatsappResult.status}).`
+      )
+    }
+
+    if (!whatsappResult.ok) {
+      throw new Error(
+        `WhatsApp error: ${whatsappData.error?.message || 'Unknown error'}`
+      )
+    }
+
+    console.log(
+      'WHATSAPP MESSAGE ACCEPTED:',
+      whatsappData.messages?.[0]?.id
+    )
+  } catch (error) {
+    console.error(
+      'BACKGROUND WHATSAPP ERROR:',
+      error instanceof Error ? error.message : error
+    )
+  }
+}
+
 export async function POST(request: Request) {
   try {
     const body = await request.json()
@@ -122,48 +278,6 @@ export async function POST(request: Request) {
       )
     }
 
-    // 1. Generate the AI response
-    let aiResponse: string | null = null
-    let aiError: string | null = null
-
-    try {
-      const apiKey = process.env.OPENAI_API_KEY?.trim()
-
-      if (!apiKey) {
-        throw new Error('OPENAI_API_KEY is missing from .env.local.')
-      }
-
-      const openai = new OpenAI({
-        apiKey,
-        timeout: 60000,
-        maxRetries: 1,
-      })
-
-      const completion = await openai.responses.create({
-        model: 'gpt-6-luna',
-        instructions:
-          'You are NexaFlow AI, a professional customer service assistant. Write friendly, helpful and professional replies to customer enquiries. Address the customer by their name. Keep replies concise. Never invent prices, promises, availability or business policies. If information is missing, ask one relevant follow-up question.',
-        input: `Customer name: ${name.trim()}\nCustomer enquiry: ${enquiry.trim()}`,
-        max_output_tokens: 300,
-      })
-
-      aiResponse = completion.output_text?.trim() || null
-
-      console.log('OPENAI RESPONSE STATUS:', completion.status)
-      console.log('OPENAI INCOMPLETE DETAILS:', completion.incomplete_details)
-
-      if (!aiResponse) {
-        throw new Error('OpenAI returned an empty response.')
-      }
-    } catch (error) {
-      aiError = error instanceof Error
-        ? error.message
-        : 'AI response generation failed.'
-
-      console.error('OPENAI GENERATION ERROR DETAILS:', aiError)
-    }
-
-    // 2. Save the lead and AI response in Supabase
     const { data: lead, error: insertError } = await auth.supabase
       .from('leads')
       .insert([{
@@ -171,7 +285,7 @@ export async function POST(request: Request) {
         email: email.trim(),
         phone: phone.trim(),
         enquiry: enquiry.trim(),
-        ai_response: aiResponse,
+        ai_response: null,
         user_id: auth.user.id,
       }])
       .select(
@@ -188,175 +302,36 @@ export async function POST(request: Request) {
       )
     }
 
-    // 3. Automatically create a pending follow-up
-    let followUpCreated = false
-    let followUpError: string | null = null
-
-    const { data: followUp, error: followUpInsertError } =
-      await auth.supabase
+    // Create the follow-up and process the AI response after returning success.
+    after(async () => {
+      const followUpTask = auth.supabase!
         .from('lead_follow_ups')
         .insert([{
-          user_id: auth.user.id,
+          user_id: auth.user!.id,
           lead_id: lead.id,
           status: 'Pending',
         }])
-        .select()
-        .single()
-
-    if (followUpInsertError) {
-      followUpError = followUpInsertError.message
-      console.error('FOLLOW-UP CREATION ERROR:', followUpError)
-    } else {
-      followUpCreated = Boolean(followUp)
-      console.log('FOLLOW-UP CREATED:', followUp?.id)
-    }
-
-    // 4. Send the AI response to your Resend test email
-    let emailSent = false
-    let emailError: string | null = null
-
-    if (aiResponse) {
-      try {
-        const resendKey = process.env.RESEND_API_KEY?.trim()
-        const testEmail = process.env.RESEND_TEST_EMAIL?.trim()
-
-        if (!resendKey) {
-          throw new Error('RESEND_API_KEY is missing from .env.local.')
-        }
-
-        if (!testEmail) {
-          throw new Error('RESEND_TEST_EMAIL is missing from .env.local.')
-        }
-
-        const resend = new Resend(resendKey)
-
-        const result = await resend.emails.send({
-          from: 'NexaFlow AI <onboarding@resend.dev>',
-          to: [testEmail],
-          subject: `AI response for ${name.trim()}`,
-          text: `Hello ${name.trim()},
-
-Thank you for your enquiry.
-
-Your enquiry:
-${enquiry.trim()}
-
-Our AI-generated response:
-${aiResponse}
-
-Kind regards,
-NexaFlow AI`,
+        .then(({ error }) => {
+          if (error) {
+            console.error('FOLLOW-UP CREATION ERROR:', error.message)
+          } else {
+            console.log('FOLLOW-UP CREATED FOR LEAD:', lead.id)
+          }
         })
 
-        if (result.error) {
-          throw new Error(result.error.message)
-        }
+      await Promise.all([
+        followUpTask,
+        processLeadInBackground(auth.supabase!, lead),
+      ])
+    })
 
-        emailSent = true
-        console.log('RESEND EMAIL ACCEPTED:', result.data?.id)
-      } catch (error) {
-        emailError = error instanceof Error
-          ? error.message
-          : 'Email sending failed.'
-
-        console.error('RESEND EMAIL ERROR:', emailError)
-      }
-    } else {
-      emailError = 'Email not sent because AI response generation failed.'
-    }
-
-    // 5. Send the AI response to your own WhatsApp test number
-    let whatsappSent = false
-    let whatsappError: string | null = null
-
-    if (aiResponse) {
-      try {
-        const accessToken = process.env.WHATSAPP_ACCESS_TOKEN?.trim()
-        const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim()
-        const testRecipient = process.env.WHATSAPP_TEST_RECIPIENT?.trim()
-
-        if (!accessToken || !phoneNumberId || !testRecipient) {
-          throw new Error('WhatsApp configuration is incomplete.')
-        }
-
-        const whatsappResult = await fetch(
-          `https://graph.facebook.com/v26.0/${phoneNumberId}/messages`,
-          {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${accessToken}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              messaging_product: 'whatsapp',
-              recipient_type: 'individual',
-              to: testRecipient,
-              type: 'text',
-              text: { body: aiResponse },
-            }),
-          }
-        )
-
-        const responseText = await whatsappResult.text()
-
-        let whatsappData: any
-
-        try {
-          whatsappData = JSON.parse(responseText)
-        } catch {
-          throw new Error(
-            `WhatsApp returned an unexpected response (HTTP ${whatsappResult.status}).`
-          )
-        }
-
-        if (!whatsappResult.ok) {
-          console.error(
-            'WHATSAPP API ERROR DETAILS:',
-            JSON.stringify(whatsappData.error, null, 2)
-          )
-
-          const details = whatsappData.error
-
-          whatsappError = [
-            `HTTP ${whatsappResult.status}`,
-            `Code: ${details?.code ?? 'unknown'}`,
-            `Subcode: ${details?.error_subcode ?? 'none'}`,
-            `Message: ${details?.message ?? 'Unknown WhatsApp error'}`,
-            `Type: ${details?.type ?? 'unknown'}`,
-          ].join(' | ')
-
-          throw new Error(whatsappError)
-        }
-
-        whatsappSent = true
-        console.log(
-          'WHATSAPP MESSAGE ACCEPTED:',
-          whatsappData.messages?.[0]?.id
-        )
-      } catch (error) {
-        whatsappError = error instanceof Error
-          ? error.message
-          : 'WhatsApp sending failed.'
-
-        console.error('WHATSAPP ERROR:', whatsappError)
-      }
-    } else {
-      whatsappError = 'WhatsApp message not sent because AI generation failed.'
-    }
-
-    // 6. Return clear results
     return NextResponse.json(
       {
-        message: 'Lead saved successfully.',
+        message: 'Lead saved successfully. AI response is being generated.',
         lead,
-        aiGenerated: Boolean(aiResponse),
-        aiError,
-        followUpCreated,
-        followUpError,
-        emailSent,
-        emailError,
-        whatsappSent,
-        whatsappError,
+        aiGenerated: false,
+        aiPending: true,
+        followUpPending: true,
       },
       { status: 201 }
     )

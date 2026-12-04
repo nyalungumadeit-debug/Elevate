@@ -38,13 +38,15 @@ export default function LeadsPage() {
   const [updatingLeadId, setUpdatingLeadId] = useState<string | null>(null)
 
   useEffect(() => {
+    let active = true
+
     async function loadLeads() {
       try {
         const { data, error: sessionError } =
           await supabase.auth.getSession()
 
         if (sessionError || !data.session) {
-          setError('Please sign in to view your leads.')
+          if (active) setError('Please sign in to view your leads.')
           return
         }
 
@@ -52,6 +54,7 @@ export default function LeadsPage() {
           headers: {
             Authorization: `Bearer ${data.session.access_token}`,
           },
+          cache: 'no-store',
         })
 
         const result = await response.json()
@@ -60,16 +63,72 @@ export default function LeadsPage() {
           throw new Error(result.error || 'Unable to load leads.')
         }
 
-        setLeads(result.leads ?? [])
+        if (active) setLeads(result.leads ?? [])
       } catch (err) {
-        setError(
-          err instanceof Error ? err.message : 'Unable to load leads.'
-        )
+        if (active) {
+          setError(
+            err instanceof Error ? err.message : 'Unable to load leads.'
+          )
+        }
       }
     }
 
     loadLeads()
+
+    return () => {
+      active = false
+    }
   }, [])
+
+  async function refreshLead(leadId: string, accessToken: string) {
+    try {
+      const response = await fetch('/api/leads', {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+        cache: 'no-store',
+      })
+
+      if (!response.ok) return
+
+      const result = await response.json()
+      const updatedLead = (result.leads ?? []).find(
+        (lead: Lead) => lead.id === leadId
+      )
+
+      if (updatedLead) {
+        setLeads((currentLeads) =>
+          currentLeads.map((lead) =>
+            lead.id === leadId ? updatedLead : lead
+          )
+        )
+
+        return Boolean(updatedLead.ai_response)
+      }
+    } catch (err) {
+      console.error('LEAD REFRESH ERROR:', err)
+    }
+
+    return false
+  }
+
+  async function checkForAIResponse(
+    leadId: string,
+    accessToken: string
+  ) {
+    const maxAttempts = 12
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 5000))
+
+      const completed = await refreshLead(leadId, accessToken)
+
+      if (completed) {
+        setMessage('AI response generated successfully.')
+        return
+      }
+    }
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -105,7 +164,9 @@ export default function LeadsPage() {
       setEmail('')
       setPhone('')
       setEnquiry('')
-      setMessage('Lead and AI response saved successfully.')
+      setMessage('Lead saved successfully. AI response is being generated.')
+
+      void checkForAIResponse(result.lead.id, data.session.access_token)
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Something went wrong.'
@@ -299,7 +360,7 @@ export default function LeadsPage() {
                         <td style={styles.td}>{lead.phone}</td>
                         <td style={styles.td}>{lead.enquiry}</td>
                         <td style={styles.aiResponse}>
-                          {lead.ai_response || 'No AI response available.'}
+                          {lead.ai_response || 'Generating AI response...'}
                         </td>
                         <td style={styles.td}>
                           <select
@@ -346,7 +407,7 @@ export default function LeadsPage() {
 
                     <div className="lead-mobile-section">
                       <strong>AI Response</strong>
-                      <p>{lead.ai_response || 'No AI response available.'}</p>
+                      <p>{lead.ai_response || 'Generating AI response...'}</p>
                     </div>
 
                     <div className="lead-mobile-edit">
