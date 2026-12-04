@@ -1,6 +1,6 @@
 ﻿'use client'
-import Sidebar from '../components/Sidebar'
 
+import Sidebar from '../components/Sidebar'
 import { useEffect, useState } from 'react'
 import type { FormEvent, CSSProperties } from 'react'
 import Link from 'next/link'
@@ -255,7 +255,7 @@ export default function AppointmentsPage() {
       <section style={styles.content}>
         <header style={styles.header}>
           <Link href="/" style={styles.backLink}>
-            â† Back to Dashboard
+            ← Back to Dashboard
           </Link>
 
           <div>
@@ -270,28 +270,28 @@ export default function AppointmentsPage() {
           <div style={styles.statCard}>
             <p style={styles.statLabel}>Total Appointments</p>
             <h2 style={styles.statNumber}>
-              {loadingAppointments ? 'â€”' : appointments.length}
+              {loadingAppointments ? 'Loading...' : appointments.length}
             </h2>
           </div>
 
           <div style={styles.statCard}>
             <p style={styles.statLabel}>Scheduled</p>
             <h2 style={styles.statNumber}>
-              {loadingAppointments ? 'â€”' : scheduledCount}
+              {loadingAppointments ? 'Loading...' : scheduledCount}
             </h2>
           </div>
 
           <div style={styles.statCard}>
             <p style={styles.statLabel}>Confirmed</p>
             <h2 style={styles.statNumber}>
-              {loadingAppointments ? 'â€”' : confirmedCount}
+              {loadingAppointments ? 'Loading...' : confirmedCount}
             </h2>
           </div>
 
           <div style={styles.statCard}>
             <p style={styles.statLabel}>Completed</p>
             <h2 style={styles.statNumber}>
-              {loadingAppointments ? 'â€”' : completedCount}
+              {loadingAppointments ? 'Loading...' : completedCount}
             </h2>
           </div>
         </div>
