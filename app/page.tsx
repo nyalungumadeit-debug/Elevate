@@ -69,8 +69,9 @@ export default function Dashboard() {
 
         if (error) throw new Error(error.message)
         if (!data.session) {
-          throw new Error('Please sign in to view your dashboard.')
-        }
+  window.location.replace('/login')
+  return
+}
 
         const accessToken = data.session.access_token
         const headers = {
