@@ -1,6 +1,6 @@
 ﻿'use client'
-import Sidebar from './components/Sidebar'
 
+import Sidebar from './components/Sidebar'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { supabase } from './supabase'
@@ -56,12 +56,15 @@ export default function Dashboard() {
   const [convertedLeads, setConvertedLeads] = useState<number | null>(null)
   const [conversionRate, setConversionRate] = useState<number | null>(null)
   const [dashboardError, setDashboardError] = useState('')
+  const [isLoading, setIsLoading] = useState(true)
 
   useEffect(() => {
     let active = true
 
     async function loadDashboard() {
       try {
+        setIsLoading(true)
+
         const { data, error } = await supabase.auth.getSession()
 
         if (error) throw new Error(error.message)
@@ -160,6 +163,10 @@ export default function Dashboard() {
           setConvertedLeads(null)
           setConversionRate(null)
         }
+      } finally {
+        if (active) {
+          setIsLoading(false)
+        }
       }
     }
 
@@ -171,13 +178,18 @@ export default function Dashboard() {
   }, [])
 
   const formatCurrency = (amount: number | null) => {
-    if (amount === null) return 'â€”'
+    if (amount === null) return isLoading ? 'Loading...' : '—'
 
     return new Intl.NumberFormat('en-ZA', {
       style: 'currency',
       currency: 'ZAR',
       minimumFractionDigits: 2,
     }).format(amount)
+  }
+
+  const formatNumber = (value: number | null) => {
+    if (value === null) return isLoading ? 'Loading...' : '—'
+    return value
   }
 
   return (
@@ -199,17 +211,17 @@ export default function Dashboard() {
         <section style={styles.stats}>
           <div style={styles.statCard}>
             <p style={styles.statLabel}>Total Leads</p>
-            <h2 style={styles.statNumber}>{totalLeads ?? 'â€”'}</h2>
+            <h2 style={styles.statNumber}>{formatNumber(totalLeads)}</h2>
           </div>
 
           <div style={styles.statCard}>
             <p style={styles.statLabel}>Qualified Leads</p>
-            <h2 style={styles.statNumber}>{qualifiedLeads ?? 'â€”'}</h2>
+            <h2 style={styles.statNumber}>{formatNumber(qualifiedLeads)}</h2>
           </div>
 
           <div style={styles.statCard}>
             <p style={styles.statLabel}>Appointments</p>
-            <h2 style={styles.statNumber}>{totalAppointments ?? 'â€”'}</h2>
+            <h2 style={styles.statNumber}>{formatNumber(totalAppointments)}</h2>
           </div>
 
           <div style={styles.statCard}>
@@ -229,13 +241,15 @@ export default function Dashboard() {
 
           <div style={styles.statCard}>
             <p style={styles.statLabel}>Converted Leads</p>
-            <h2 style={styles.statNumber}>{convertedLeads ?? 'â€”'}</h2>
+            <h2 style={styles.statNumber}>{formatNumber(convertedLeads)}</h2>
           </div>
 
           <div style={styles.statCard}>
             <p style={styles.statLabel}>Conversion Rate</p>
             <h2 style={styles.statNumber}>
-              {conversionRate === null ? 'â€”' : `${conversionRate.toFixed(1)}%`}
+              {conversionRate === null
+                ? isLoading ? 'Loading...' : '—'
+                : `${conversionRate.toFixed(1)}%`}
             </h2>
           </div>
         </section>
@@ -255,7 +269,7 @@ export default function Dashboard() {
 
                 {feature.available && feature.href ? (
                   <Link href={feature.href} style={styles.featureLink}>
-                    Open feature â†’
+                    Open feature →
                   </Link>
                 ) : (
                   <span style={styles.comingSoon}>Coming soon</span>
@@ -342,7 +356,11 @@ const styles: Record<string, React.CSSProperties> = {
     margin: '0 0 12px',
     fontSize: '14px',
   },
-  statNumber: { fontSize: '30px', margin: 0 },
+  statNumber: {
+    fontSize: '30px',
+    margin: 0,
+    minHeight: '36px',
+  },
   sectionHeading: { fontSize: '22px', margin: '0 0 8px' },
   sectionSubtitle: { color: '#8d9bb1', margin: '0 0 22px' },
   featureGrid: {

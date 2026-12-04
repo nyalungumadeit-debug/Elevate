@@ -1,9 +1,8 @@
 ﻿'use client'
-import Sidebar from '../components/Sidebar'
 
+import Sidebar from '../components/Sidebar'
 import { useEffect, useState } from 'react'
 import type { FormEvent, CSSProperties } from 'react'
-import Link from 'next/link'
 import { supabase } from '../supabase'
 
 type Sale = {
@@ -332,28 +331,28 @@ export default function SalesPage() {
           <div style={styles.statCard}>
             <p style={styles.statLabel}>Total Sales</p>
             <h2 style={styles.statNumber}>
-              {loading ? 'â€”' : formatCurrency(totalSales)}
+              {loading ? 'Loading...' : formatCurrency(totalSales)}
             </h2>
           </div>
 
           <div style={styles.statCard}>
             <p style={styles.statLabel}>Revenue Received</p>
             <h2 style={styles.statNumber}>
-              {loading ? 'â€”' : formatCurrency(revenueReceived)}
+              {loading ? 'Loading...' : formatCurrency(revenueReceived)}
             </h2>
           </div>
 
           <div style={styles.statCard}>
             <p style={styles.statLabel}>Outstanding</p>
             <h2 style={styles.statNumber}>
-              {loading ? 'â€”' : formatCurrency(outstandingAmount)}
+              {loading ? 'Loading...' : formatCurrency(outstandingAmount)}
             </h2>
           </div>
 
           <div style={styles.statCard}>
             <p style={styles.statLabel}>Number of Sales</p>
             <h2 style={styles.statNumber}>
-              {loading ? 'â€”' : sales.length}
+              {loading ? 'Loading...' : sales.length}
             </h2>
           </div>
         </div>
