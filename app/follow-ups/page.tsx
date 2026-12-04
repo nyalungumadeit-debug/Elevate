@@ -47,6 +47,7 @@ const styles: Record<string, React.CSSProperties> = {
     background: '#080d19',
     color: '#ffffff',
     fontFamily: 'Arial, sans-serif',
+    width: '100%',
   },
   main: {
     flex: 1,
@@ -72,6 +73,7 @@ const styles: Record<string, React.CSSProperties> = {
     border: '1px solid #1d293d',
     padding: '22px',
     borderRadius: '12px',
+    minWidth: 0,
   },
   statLabel: {
     color: '#9aa9bf',
@@ -87,7 +89,7 @@ const styles: Record<string, React.CSSProperties> = {
     border: '1px solid #1d293d',
     borderRadius: '12px',
     padding: '22px',
-    overflowX: 'auto',
+    minWidth: 0,
   },
   table: {
     width: '100%',
@@ -117,6 +119,7 @@ const styles: Record<string, React.CSSProperties> = {
     padding: '9px 12px',
     cursor: 'pointer',
     fontFamily: 'Arial, sans-serif',
+    maxWidth: '100%',
   },
   button: {
     background: '#1d3760',
@@ -281,14 +284,14 @@ export default function FollowUpsPage() {
     <div style={styles.page}>
       <Sidebar active="/follow-ups" />
 
-      <main style={styles.main}>
+      <main className="followups-main" style={styles.main}>
         <h1 style={styles.heading}>Follow-ups</h1>
 
         <p style={styles.subtitle}>
           Track customer follow-ups and keep every lead moving.
         </p>
 
-        <div style={styles.statsGrid}>
+        <div className="followups-stats" style={styles.statsGrid}>
           <StatCard label="Total Follow-ups" value={stats.totalFollowUps} />
           <StatCard label="Pending" value={stats.pendingCount} />
           <StatCard label="Contacted" value={stats.contactedCount} />
@@ -341,63 +344,150 @@ export default function FollowUpsPage() {
               automatically.
             </div>
           ) : (
-            <table style={styles.table}>
-              <thead>
-                <tr>
-                  <th style={styles.th}>Customer</th>
-                  <th style={styles.th}>Contact</th>
-                  <th style={styles.th}>Enquiry</th>
-                  <th style={styles.th}>Due Date</th>
-                  <th style={styles.th}>Status</th>
-                </tr>
-              </thead>
+            <>
+              <div className="followups-desktop">
+                <div style={{ overflowX: 'auto' }}>
+                  <table style={styles.table}>
+                    <thead>
+                      <tr>
+                        <th style={styles.th}>Customer</th>
+                        <th style={styles.th}>Contact</th>
+                        <th style={styles.th}>Enquiry</th>
+                        <th style={styles.th}>Due Date</th>
+                        <th style={styles.th}>Status</th>
+                      </tr>
+                    </thead>
 
-              <tbody>
+                    <tbody>
+                      {followUps.map((followUp) => {
+                        const lead = getLead(followUp)
+                        const overdue = isOverdue(followUp)
+
+                        return (
+                          <tr key={followUp.id}>
+                            <td style={styles.td}>
+                              <strong>{lead?.name || 'Unknown customer'}</strong>
+                              {overdue && (
+                                <div
+                                  style={{
+                                    color: '#f87171',
+                                    fontSize: '11px',
+                                    marginTop: '5px',
+                                  }}
+                                >
+                                  OVERDUE
+                                </div>
+                              )}
+                            </td>
+
+                            <td style={styles.td}>
+                              <div>{lead?.phone || 'No phone'}</div>
+                              <div
+                                style={{
+                                  color: '#94a3b8',
+                                  marginTop: '5px',
+                                }}
+                              >
+                                {lead?.email || 'No email'}
+                              </div>
+                            </td>
+
+                            <td style={styles.td}>
+                              {lead?.enquiry || 'No enquiry recorded'}
+                            </td>
+
+                            <td style={styles.td}>
+                              {formatDate(followUp.due_at)}
+                            </td>
+
+                            <td style={styles.td}>
+                              <select
+                                aria-label={`Status for ${lead?.name || 'customer'}`}
+                                style={styles.select}
+                                value={followUp.status}
+                                disabled={updatingId === followUp.id}
+                                onChange={(event) =>
+                                  void updateStatus(
+                                    followUp.id,
+                                    event.target.value as FollowUp['status']
+                                  )
+                                }
+                              >
+                                <option value="Pending">Pending</option>
+                                <option value="Contacted">Contacted</option>
+                                <option value="Resolved">Resolved</option>
+                              </select>
+
+                              {updatingId === followUp.id && (
+                                <div
+                                  style={{
+                                    color: '#94a3b8',
+                                    fontSize: '11px',
+                                    marginTop: '5px',
+                                  }}
+                                >
+                                  Updating...
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="followups-mobile">
                 {followUps.map((followUp) => {
                   const lead = getLead(followUp)
                   const overdue = isOverdue(followUp)
 
                   return (
-                    <tr key={followUp.id}>
-                      <td style={styles.td}>
-                        <strong>{lead?.name || 'Unknown customer'}</strong>
+                    <article className="followup-card" key={followUp.id}>
+                      <div className="followup-card-heading">
+                        <strong>
+                          {lead?.name || 'Unknown customer'}
+                        </strong>
+
                         {overdue && (
-                          <div
-                            style={{
-                              color: '#f87171',
-                              fontSize: '11px',
-                              marginTop: '5px',
-                            }}
-                          >
+                          <span className="followup-overdue">
                             OVERDUE
-                          </div>
+                          </span>
                         )}
-                      </td>
+                      </div>
 
-                      <td style={styles.td}>
-                        <div>{lead?.phone || 'No phone'}</div>
-                        <div
-                          style={{
-                            color: '#94a3b8',
-                            marginTop: '5px',
-                          }}
-                        >
-                          {lead?.email || 'No email'}
-                        </div>
-                      </td>
+                      <div className="followup-detail">
+                        <span>Phone</span>
+                        <strong>{lead?.phone || 'No phone'}</strong>
+                      </div>
 
-                      <td style={styles.td}>
-                        {lead?.enquiry || 'No enquiry recorded'}
-                      </td>
+                      <div className="followup-detail">
+                        <span>Email</span>
+                        <strong>{lead?.email || 'No email'}</strong>
+                      </div>
 
-                      <td style={styles.td}>
-                        {formatDate(followUp.due_at)}
-                      </td>
+                      <div className="followup-detail">
+                        <span>Enquiry</span>
+                        <strong>
+                          {lead?.enquiry || 'No enquiry recorded'}
+                        </strong>
+                      </div>
 
-                      <td style={styles.td}>
+                      <div className="followup-detail">
+                        <span>Due date</span>
+                        <strong>{formatDate(followUp.due_at)}</strong>
+                      </div>
+
+                      <div className="followup-status">
+                        <label htmlFor={`mobile-status-${followUp.id}`}>
+                          Follow-up status
+                        </label>
+
                         <select
+                          id={`mobile-status-${followUp.id}`}
                           aria-label={`Status for ${lead?.name || 'customer'}`}
-                          style={styles.select}
+                          style={{ ...styles.select, width: '100%' }}
                           value={followUp.status}
                           disabled={updatingId === followUp.id}
                           onChange={(event) =>
@@ -413,27 +503,117 @@ export default function FollowUpsPage() {
                         </select>
 
                         {updatingId === followUp.id && (
-                          <div
-                            style={{
-                              color: '#94a3b8',
-                              fontSize: '11px',
-                              marginTop: '5px',
-                            }}
-                          >
+                          <span className="followup-updating">
                             Updating...
-                          </div>
+                          </span>
                         )}
-                      </td>
-                    </tr>
+                      </div>
+                    </article>
                   )
                 })}
-              </tbody>
-            </table>
+              </div>
+            </>
           )}
         </section>
       </main>
+
+      <style jsx>{`
+        .followups-mobile {
+          display: none;
+        }
+
+        @media (max-width: 700px) {
+          .followups-main {
+            padding: 20px 14px !important;
+          }
+
+          .followups-stats {
+            grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+            gap: 10px !important;
+            margin-bottom: 24px !important;
+          }
+
+          .followups-main :global(h1) {
+            font-size: 25px !important;
+          }
+
+          .followups-main :global(section) {
+            padding: 14px !important;
+          }
+
+          .followups-desktop {
+            display: none;
+          }
+
+          .followups-mobile {
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+          }
+
+          .followup-card {
+            min-width: 0;
+            background: #080d19;
+            border: 1px solid #1d293d;
+            border-radius: 10px;
+            padding: 16px;
+          }
+
+          .followup-card-heading {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 10px;
+            flex-wrap: wrap;
+            font-size: 16px;
+            margin-bottom: 14px;
+          }
+
+          .followup-overdue {
+            color: #f87171;
+            font-size: 11px;
+            font-weight: 700;
+          }
+
+          .followup-detail {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+            margin-bottom: 13px;
+            overflow-wrap: anywhere;
+          }
+
+          .followup-detail span,
+          .followup-status label {
+            color: #94a3b8;
+            font-size: 12px;
+          }
+
+          .followup-detail strong {
+            color: #ffffff;
+            font-size: 13px;
+            font-weight: 500;
+          }
+
+          .followup-status {
+            border-top: 1px solid #1d293d;
+            padding-top: 14px;
+            margin-top: 5px;
+          }
+
+          .followup-status label {
+            display: block;
+            margin-bottom: 8px;
+          }
+
+          .followup-updating {
+            display: block;
+            color: #94a3b8;
+            font-size: 11px;
+            margin-top: 6px;
+          }
+        }
+      `}</style>
     </div>
   )
 }
-
-

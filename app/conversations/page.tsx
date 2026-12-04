@@ -1,9 +1,8 @@
 ﻿'use client'
-import Sidebar from '../components/Sidebar'
 
+import Sidebar from '../components/Sidebar'
 import { useEffect, useState, useCallback } from 'react'
 import type { CSSProperties, KeyboardEvent } from 'react'
-import Link from 'next/link'
 import { supabase } from '../supabase'
 
 type Message = {
@@ -36,6 +35,7 @@ export default function ConversationsPage() {
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [messages, setMessages] = useState<Message[]>([])
   const [selectedId, setSelectedId] = useState('')
+  const [mobileView, setMobileView] = useState<'list' | 'chat'>('list')
   const [loading, setLoading] = useState(true)
   const [messageLoading, setMessageLoading] = useState(false)
   const [error, setError] = useState('')
@@ -235,7 +235,9 @@ export default function ConversationsPage() {
 
       await loadConversations()
 
-      setNotice('AI has been resumed. NexaFlow will handle future incoming messages automatically.')
+      setNotice(
+        'AI has been resumed. NexaFlow will handle future incoming messages automatically.'
+      )
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Unable to resume AI.'
@@ -266,7 +268,7 @@ export default function ConversationsPage() {
         <header style={styles.header}>
           <div>
             <a href="/" style={styles.backLink}>
-              â† Back to Dashboard
+              ← Back to Dashboard
             </a>
 
             <h1 style={styles.heading}>WhatsApp Conversations</h1>
@@ -282,7 +284,7 @@ export default function ConversationsPage() {
             disabled={refreshing || loading}
             style={styles.refreshButton}
           >
-            {refreshing ? 'Refreshing...' : 'â†» Refresh'}
+            {refreshing ? 'Refreshing...' : '↻ Refresh'}
           </button>
         </header>
 
@@ -324,8 +326,15 @@ export default function ConversationsPage() {
         {error && <p style={styles.error}>{error}</p>}
         {notice && <p style={styles.notice}>{notice}</p>}
 
-        <section style={styles.chatLayout}>
-          <div style={styles.conversationPanel}>
+        <section
+          className={
+            mobileView === 'chat'
+              ? 'chat-layout mobile-chat-open'
+              : 'chat-layout'
+          }
+          style={styles.chatLayout}
+        >
+          <div className="conversation-panel" style={styles.conversationPanel}>
             <div style={styles.panelHeader}>
               <h2 style={styles.panelHeading}>Customers</h2>
               <span style={styles.countBadge}>{conversations.length}</span>
@@ -344,6 +353,7 @@ export default function ConversationsPage() {
                   key={conversation.id}
                   onClick={() => {
                     setSelectedId(conversation.id)
+                    setMobileView('chat')
                     setNotice('')
                     setError('')
                   }}
@@ -391,11 +401,19 @@ export default function ConversationsPage() {
             )}
           </div>
 
-          <div style={styles.messagePanel}>
+          <div className="message-panel" style={styles.messagePanel}>
             {selectedConversation ? (
               <>
                 <div style={styles.chatHeader}>
-                  <div>
+                  <div style={styles.chatHeadingGroup}>
+                    <button
+                      type="button"
+                      className="mobile-chat-back"
+                      onClick={() => setMobileView('list')}
+                    >
+                      ← Conversations
+                    </button>
+
                     <h2 style={styles.chatTitle}>
                       {selectedConversation.customer_phone}
                     </h2>
@@ -538,6 +556,58 @@ export default function ConversationsPage() {
           </div>
         </section>
       </section>
+
+      <style jsx>{`
+        .mobile-chat-back {
+          display: none;
+        }
+
+        @media (max-width: 700px) {
+          .chat-layout {
+            display: block !important;
+            min-height: 0 !important;
+            width: 100%;
+          }
+
+          .conversation-panel {
+            display: block;
+            width: 100%;
+            border-right: none !important;
+          }
+
+          .message-panel {
+            display: none !important;
+            width: 100%;
+            min-height: 65vh;
+          }
+
+          .chat-layout.mobile-chat-open .conversation-panel {
+            display: none !important;
+          }
+
+          .chat-layout.mobile-chat-open .message-panel {
+            display: flex !important;
+          }
+
+          .mobile-chat-back {
+            display: inline-flex;
+            align-items: center;
+            padding: 8px 12px;
+            margin-bottom: 12px;
+            background: #1d3760;
+            color: #9dc5ff;
+            border: 1px solid #304b70;
+            border-radius: 7px;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+          }
+
+          .chat-layout.mobile-chat-open {
+            min-height: 65vh !important;
+          }
+        }
+      `}</style>
     </main>
   )
 }
@@ -755,9 +825,13 @@ const styles: Record<string, CSSProperties> = {
     padding: '20px 24px',
     borderBottom: '1px solid #1d293d',
   },
+  chatHeadingGroup: {
+    minWidth: 0,
+  },
   chatTitle: {
     fontSize: '18px',
     margin: '0 0 5px',
+    overflowWrap: 'anywhere',
   },
   chatSubtitle: {
     color: '#8193ae',
