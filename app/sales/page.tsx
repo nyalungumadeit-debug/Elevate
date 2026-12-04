@@ -46,6 +46,19 @@ function formatCurrency(amount: number) {
   }).format(amount)
 }
 
+function getPaymentStatusOrder(status: string) {
+  switch (status) {
+    case 'Paid':
+      return 0
+    case 'Partially Paid':
+      return 1
+    case 'Unpaid':
+      return 2
+    default:
+      return 3
+  }
+}
+
 export default function SalesPage() {
   const [sales, setSales] = useState<Sale[]>([])
   const [leads, setLeads] = useState<Lead[]>([])
@@ -61,7 +74,7 @@ export default function SalesPage() {
   const [customerPhone, setCustomerPhone] = useState('')
   const [description, setDescription] = useState('')
   const [totalAmount, setTotalAmount] = useState('')
-  const [amountPaid, setAmountPaid] = useState('0')
+  const [amountPaid, setAmountPaid] = useState('')
   const [paymentMethod, setPaymentMethod] = useState('EFT')
   const [saleDate, setSaleDate] = useState('')
   const [dueDate, setDueDate] = useState('')
@@ -76,6 +89,12 @@ export default function SalesPage() {
   const [processingPaymentId, setProcessingPaymentId] = useState<
     string | null
   >(null)
+
+  const sortedSales = [...sales].sort(
+    (a, b) =>
+      getPaymentStatusOrder(a.payment_status) -
+      getPaymentStatusOrder(b.payment_status)
+  )
 
   async function getAccessToken() {
     const { data, error } = await supabase.auth.getSession()
@@ -188,7 +207,7 @@ export default function SalesPage() {
           customer_phone: customerPhone || null,
           description,
           total_amount: Number(totalAmount),
-          amount_paid: Number(amountPaid),
+          amount_paid: Number(amountPaid || 0),
           payment_method: paymentMethod,
           sale_date: saleDate,
           due_date: dueDate || null,
@@ -208,7 +227,7 @@ export default function SalesPage() {
       setCustomerPhone('')
       setDescription('')
       setTotalAmount('')
-      setAmountPaid('0')
+      setAmountPaid('')
       setPaymentMethod('EFT')
       setSaleDate(getLocalDate())
       setDueDate('')
@@ -523,7 +542,7 @@ export default function SalesPage() {
                 <input
                   style={styles.input}
                   type="number"
-                  min="0"
+                  min="0.01"
                   step="0.01"
                   value={totalAmount}
                   onChange={(event) => setTotalAmount(event.target.value)}
@@ -540,7 +559,7 @@ export default function SalesPage() {
                   step="0.01"
                   value={amountPaid}
                   onChange={(event) => setAmountPaid(event.target.value)}
-                  required
+                  placeholder="Leave blank if unpaid"
                 />
               </label>
             </div>
@@ -632,7 +651,7 @@ export default function SalesPage() {
                   </thead>
 
                   <tbody>
-                    {sales.map((sale) => {
+                    {sortedSales.map((sale) => {
                       const outstanding =
                         Number(sale.total_amount) - Number(sale.amount_paid)
 
@@ -667,7 +686,7 @@ export default function SalesPage() {
               </div>
 
               <div className="sales-mobile-list">
-                {sales.map((sale) => {
+                {sortedSales.map((sale) => {
                   const outstanding =
                     Number(sale.total_amount) - Number(sale.amount_paid)
 
