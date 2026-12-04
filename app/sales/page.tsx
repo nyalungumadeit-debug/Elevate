@@ -3,6 +3,7 @@
 import Sidebar from '../components/Sidebar'
 import { useEffect, useState } from 'react'
 import type { FormEvent, CSSProperties } from 'react'
+import Link from 'next/link'
 import { supabase } from '../supabase'
 
 type Sale = {
@@ -313,12 +314,89 @@ export default function SalesPage() {
     0
   )
 
+  function renderPaymentControls(sale: Sale) {
+    const outstanding =
+      Number(sale.total_amount) - Number(sale.amount_paid)
+
+    if (outstanding <= 0) {
+      return <span style={styles.success}>Fully paid</span>
+    }
+
+    return (
+      <div style={styles.paymentBox}>
+        <input
+          style={styles.paymentInput}
+          type="number"
+          min="0.01"
+          max={outstanding}
+          step="0.01"
+          placeholder="Amount (R)"
+          value={paymentAmounts[sale.id] ?? ''}
+          onChange={(event) =>
+            setPaymentAmounts((current) => ({
+              ...current,
+              [sale.id]: event.target.value,
+            }))
+          }
+        />
+
+        <select
+          style={styles.paymentInput}
+          value={paymentMethods[sale.id] ?? 'EFT'}
+          onChange={(event) =>
+            setPaymentMethods((current) => ({
+              ...current,
+              [sale.id]: event.target.value,
+            }))
+          }
+        >
+          <option value="EFT">EFT</option>
+          <option value="Cash">Cash</option>
+          <option value="Card">Card</option>
+          <option value="Other">Other</option>
+        </select>
+
+        <button
+          type="button"
+          style={styles.paymentButton}
+          disabled={processingPaymentId === sale.id}
+          onClick={() => handleRecordPayment(sale)}
+        >
+          {processingPaymentId === sale.id
+            ? 'Saving...'
+            : 'Record Payment'}
+        </button>
+      </div>
+    )
+  }
+
+  function renderStatus(sale: Sale) {
+    return (
+      <span
+        style={{
+          ...styles.status,
+          ...(sale.payment_status === 'Paid'
+            ? styles.paidStatus
+            : sale.payment_status === 'Partially Paid'
+              ? styles.partialStatus
+              : styles.unpaidStatus),
+        }}
+      >
+        {sale.payment_status}
+      </span>
+    )
+  }
+
   return (
-    <main style={styles.page}>
+    <main className="sales-page" style={styles.page}>
       <Sidebar active="/sales" />
 
-      <section style={styles.content}>
+      <section className="sales-content" style={styles.content}>
         <header style={styles.header}>
+          <Link href="/" style={styles.backLink}>
+            Back to Dashboard
+          </Link>
+
           <div>
             <h1 style={styles.heading}>Sales Management</h1>
             <p style={styles.subtitle}>
@@ -537,125 +615,223 @@ export default function SalesPage() {
               No sales recorded yet. Create your first sale above.
             </p>
           ) : (
-            <div style={styles.tableWrapper}>
-              <table style={styles.table}>
-                <thead>
-                  <tr>
-                    <th style={styles.th}>Customer</th>
-                    <th style={styles.th}>Description</th>
-                    <th style={styles.th}>Total</th>
-                    <th style={styles.th}>Paid</th>
-                    <th style={styles.th}>Outstanding</th>
-                    <th style={styles.th}>Status</th>
-                    <th style={styles.th}>Date</th>
-                    <th style={styles.th}>Record Payment</th>
-                  </tr>
-                </thead>
+            <>
+              <div className="sales-desktop-table" style={styles.tableWrapper}>
+                <table style={styles.table}>
+                  <thead>
+                    <tr>
+                      <th style={styles.th}>Customer</th>
+                      <th style={styles.th}>Description</th>
+                      <th style={styles.th}>Total</th>
+                      <th style={styles.th}>Paid</th>
+                      <th style={styles.th}>Outstanding</th>
+                      <th style={styles.th}>Status</th>
+                      <th style={styles.th}>Date</th>
+                      <th style={styles.th}>Record Payment</th>
+                    </tr>
+                  </thead>
 
-                <tbody>
-                  {sales.map((sale) => {
-                    const outstanding =
-                      Number(sale.total_amount) - Number(sale.amount_paid)
+                  <tbody>
+                    {sales.map((sale) => {
+                      const outstanding =
+                        Number(sale.total_amount) - Number(sale.amount_paid)
 
-                    return (
-                      <tr key={sale.id}>
-                        <td style={styles.td}>
-                          <strong>{sale.customer_name}</strong>
-                          <div style={styles.secondaryText}>
-                            {sale.customer_phone || sale.customer_email || ''}
-                          </div>
-                        </td>
-
-                        <td style={styles.td}>{sale.description}</td>
-
-                        <td style={styles.td}>
-                          {formatCurrency(Number(sale.total_amount))}
-                        </td>
-
-                        <td style={styles.td}>
-                          {formatCurrency(Number(sale.amount_paid))}
-                        </td>
-
-                        <td style={styles.td}>
-                          {formatCurrency(outstanding)}
-                        </td>
-
-                        <td style={styles.td}>
-                          <span
-                            style={{
-                              ...styles.status,
-                              ...(sale.payment_status === 'Paid'
-                                ? styles.paidStatus
-                                : sale.payment_status === 'Partially Paid'
-                                  ? styles.partialStatus
-                                  : styles.unpaidStatus),
-                            }}
-                          >
-                            {sale.payment_status}
-                          </span>
-                        </td>
-
-                        <td style={styles.td}>{sale.sale_date}</td>
-
-                        <td style={styles.td}>
-                          {outstanding <= 0 ? (
-                            <span style={styles.success}>Fully paid</span>
-                          ) : (
-                            <div style={styles.paymentBox}>
-                              <input
-                                style={styles.paymentInput}
-                                type="number"
-                                min="0.01"
-                                max={outstanding}
-                                step="0.01"
-                                placeholder="Amount (R)"
-                                value={paymentAmounts[sale.id] ?? ''}
-                                onChange={(event) =>
-                                  setPaymentAmounts((current) => ({
-                                    ...current,
-                                    [sale.id]: event.target.value,
-                                  }))
-                                }
-                              />
-
-                              <select
-                                style={styles.paymentInput}
-                                value={paymentMethods[sale.id] ?? 'EFT'}
-                                onChange={(event) =>
-                                  setPaymentMethods((current) => ({
-                                    ...current,
-                                    [sale.id]: event.target.value,
-                                  }))
-                                }
-                              >
-                                <option value="EFT">EFT</option>
-                                <option value="Cash">Cash</option>
-                                <option value="Card">Card</option>
-                                <option value="Other">Other</option>
-                              </select>
-
-                              <button
-                                type="button"
-                                style={styles.paymentButton}
-                                disabled={processingPaymentId === sale.id}
-                                onClick={() => handleRecordPayment(sale)}
-                              >
-                                {processingPaymentId === sale.id
-                                  ? 'Saving...'
-                                  : 'Record Payment'}
-                              </button>
+                      return (
+                        <tr key={sale.id}>
+                          <td style={styles.td}>
+                            <strong>{sale.customer_name}</strong>
+                            <div style={styles.secondaryText}>
+                              {sale.customer_phone || sale.customer_email || ''}
                             </div>
-                          )}
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
+                          </td>
+                          <td style={styles.td}>{sale.description}</td>
+                          <td style={styles.td}>
+                            {formatCurrency(Number(sale.total_amount))}
+                          </td>
+                          <td style={styles.td}>
+                            {formatCurrency(Number(sale.amount_paid))}
+                          </td>
+                          <td style={styles.td}>
+                            {formatCurrency(outstanding)}
+                          </td>
+                          <td style={styles.td}>{renderStatus(sale)}</td>
+                          <td style={styles.td}>{sale.sale_date}</td>
+                          <td style={styles.td}>
+                            {renderPaymentControls(sale)}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="sales-mobile-list">
+                {sales.map((sale) => {
+                  const outstanding =
+                    Number(sale.total_amount) - Number(sale.amount_paid)
+
+                  return (
+                    <article className="sales-mobile-card" key={sale.id}>
+                      <div className="sales-mobile-heading">
+                        <h3>{sale.customer_name}</h3>
+                        {renderStatus(sale)}
+                      </div>
+
+                      <p className="sales-mobile-description">
+                        {sale.description}
+                      </p>
+
+                      <div className="sales-mobile-details">
+                        <p>
+                          <strong>Total</strong>
+                          <span>{formatCurrency(Number(sale.total_amount))}</span>
+                        </p>
+                        <p>
+                          <strong>Paid</strong>
+                          <span>{formatCurrency(Number(sale.amount_paid))}</span>
+                        </p>
+                        <p>
+                          <strong>Outstanding</strong>
+                          <span>{formatCurrency(outstanding)}</span>
+                        </p>
+                        <p>
+                          <strong>Sale Date</strong>
+                          <span>{sale.sale_date}</span>
+                        </p>
+                        {sale.customer_email && (
+                          <p>
+                            <strong>Email</strong>
+                            <span>{sale.customer_email}</span>
+                          </p>
+                        )}
+                        {sale.customer_phone && (
+                          <p>
+                            <strong>Phone</strong>
+                            <span>{sale.customer_phone}</span>
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="sales-mobile-payment">
+                        <strong>Record Payment</strong>
+                        {renderPaymentControls(sale)}
+                      </div>
+                    </article>
+                  )
+                })}
+              </div>
+            </>
           )}
         </section>
       </section>
+
+      <style jsx>{`
+        .sales-mobile-list {
+          display: none;
+        }
+
+        @media (max-width: 700px) {
+          .sales-page {
+            flex-direction: column !important;
+            width: 100%;
+            min-height: 100vh;
+          }
+
+          .sales-content {
+            width: 100%;
+            min-width: 0;
+            box-sizing: border-box;
+            padding: 20px 14px !important;
+          }
+
+          .sales-desktop-table {
+            display: none !important;
+          }
+
+          .sales-mobile-list {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr);
+            gap: 14px;
+            width: 100%;
+          }
+
+          .sales-mobile-card {
+            min-width: 0;
+            box-sizing: border-box;
+            padding: 16px;
+            border: 1px solid #293952;
+            border-radius: 10px;
+            background: #0b1424;
+            overflow-wrap: anywhere;
+          }
+
+          .sales-mobile-heading {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            flex-wrap: wrap;
+            gap: 10px;
+          }
+
+          .sales-mobile-heading h3 {
+            color: #fff;
+            font-size: 17px;
+            margin: 0;
+          }
+
+          .sales-mobile-description {
+            color: #c6d8f5;
+            font-size: 14px;
+            line-height: 1.5;
+            margin: 12px 0;
+          }
+
+          .sales-mobile-details {
+            display: grid;
+            gap: 10px;
+            border-top: 1px solid #293952;
+            padding-top: 12px;
+          }
+
+          .sales-mobile-details p {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 12px;
+            margin: 0;
+            font-size: 13px;
+            color: #c6d8f5;
+          }
+
+          .sales-mobile-details strong {
+            color: #9aa9bf;
+            flex-shrink: 0;
+          }
+
+          .sales-mobile-details span {
+            text-align: right;
+            overflow-wrap: anywhere;
+          }
+
+          .sales-mobile-payment {
+            border-top: 1px solid #293952;
+            margin-top: 14px;
+            padding-top: 14px;
+            color: #9aa9bf;
+            font-size: 13px;
+          }
+
+          .sales-mobile-payment > strong {
+            display: block;
+            margin-bottom: 10px;
+          }
+
+          .sales-mobile-payment :global(.payment-placeholder) {
+            display: block;
+          }
+        }
+      `}</style>
     </main>
   )
 }
@@ -668,56 +844,24 @@ const styles: Record<string, CSSProperties> = {
     color: '#ffffff',
     fontFamily: 'Arial, sans-serif',
   },
-  sidebar: {
-    width: '240px',
-    flexShrink: 0,
-    background: '#0d1525',
-    borderRight: '1px solid #1d293d',
-    padding: '30px 20px',
-    boxSizing: 'border-box',
-  },
-  logo: {
-    fontSize: '23px',
-    margin: '0 0 50px',
-  },
-  logoAI: {
-    color: '#3985ff',
-  },
-  menuLabel: {
-    color: '#71819b',
-    fontSize: '11px',
-    letterSpacing: '1.5px',
-    marginBottom: '15px',
-  },
-  navLink: {
-    display: 'block',
-    color: '#aab6c9',
-    textDecoration: 'none',
-    padding: '13px',
-    borderRadius: '8px',
-    marginBottom: '8px',
-  },
-  activeLink: {
-    display: 'block',
-    color: '#ffffff',
-    background: '#1d3760',
-    textDecoration: 'none',
-    padding: '13px',
-    borderRadius: '8px',
-    marginBottom: '8px',
-  },
   content: {
     flex: 1,
     minWidth: 0,
     padding: '35px',
+    boxSizing: 'border-box',
   },
   header: {
     display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: '20px',
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    gap: '16px',
     marginBottom: '30px',
+  },
+  backLink: {
+    color: '#5c9aff',
+    textDecoration: 'none',
+    fontSize: '14px',
+    fontWeight: 600,
   },
   heading: {
     fontSize: '30px',
@@ -726,10 +870,11 @@ const styles: Record<string, CSSProperties> = {
   subtitle: {
     color: '#8d9bb1',
     margin: 0,
+    lineHeight: 1.5,
   },
   stats: {
-    display: 'flex',
-    flexWrap: 'wrap',
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
     gap: '18px',
     marginBottom: '25px',
   },
@@ -738,7 +883,8 @@ const styles: Record<string, CSSProperties> = {
     border: '1px solid #1d293d',
     padding: '22px',
     borderRadius: '12px',
-    minWidth: '170px',
+    minWidth: 0,
+    boxSizing: 'border-box',
   },
   statLabel: {
     color: '#9aa9bf',
@@ -747,6 +893,7 @@ const styles: Record<string, CSSProperties> = {
   statNumber: {
     fontSize: '23px',
     margin: 0,
+    overflowWrap: 'anywhere',
   },
   card: {
     background: '#111a2b',
@@ -754,6 +901,8 @@ const styles: Record<string, CSSProperties> = {
     padding: '25px',
     borderRadius: '12px',
     marginBottom: '25px',
+    minWidth: 0,
+    boxSizing: 'border-box',
   },
   cardHeading: {
     fontSize: '20px',
@@ -764,6 +913,7 @@ const styles: Record<string, CSSProperties> = {
     display: 'flex',
     flexDirection: 'column',
     gap: '17px',
+    width: '100%',
     maxWidth: '650px',
   },
   formRow: {
@@ -777,6 +927,7 @@ const styles: Record<string, CSSProperties> = {
     gap: '8px',
     fontWeight: 600,
     fontSize: '14px',
+    minWidth: 0,
   },
   input: {
     padding: '13px',
@@ -805,6 +956,8 @@ const styles: Record<string, CSSProperties> = {
     minHeight: '100px',
     resize: 'vertical',
     fontFamily: 'Arial, sans-serif',
+    width: '100%',
+    boxSizing: 'border-box',
   },
   submitButton: {
     padding: '14px 20px',
@@ -818,6 +971,7 @@ const styles: Record<string, CSSProperties> = {
     alignSelf: 'flex-start',
   },
   tableWrapper: {
+    width: '100%',
     overflowX: 'auto',
   },
   table: {

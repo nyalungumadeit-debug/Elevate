@@ -53,6 +53,7 @@ const styles: Record<string, React.CSSProperties> = {
     flex: 1,
     minWidth: 0,
     padding: '35px',
+    boxSizing: 'border-box',
   },
   heading: {
     fontSize: '30px',
@@ -74,6 +75,7 @@ const styles: Record<string, React.CSSProperties> = {
     padding: '22px',
     borderRadius: '12px',
     minWidth: 0,
+    boxSizing: 'border-box',
   },
   statLabel: {
     color: '#9aa9bf',
@@ -90,6 +92,7 @@ const styles: Record<string, React.CSSProperties> = {
     borderRadius: '12px',
     padding: '22px',
     minWidth: 0,
+    boxSizing: 'border-box',
   },
   table: {
     width: '100%',
@@ -120,6 +123,7 @@ const styles: Record<string, React.CSSProperties> = {
     cursor: 'pointer',
     fontFamily: 'Arial, sans-serif',
     maxWidth: '100%',
+    boxSizing: 'border-box',
   },
   button: {
     background: '#1d3760',
@@ -281,7 +285,7 @@ export default function FollowUpsPage() {
   }
 
   return (
-    <div style={styles.page}>
+    <div className="followups-page" style={styles.page}>
       <Sidebar active="/follow-ups" />
 
       <main className="followups-main" style={styles.main}>
@@ -523,7 +527,18 @@ export default function FollowUpsPage() {
         }
 
         @media (max-width: 700px) {
+          .followups-page {
+            flex-direction: column !important;
+            width: 100% !important;
+            min-width: 0 !important;
+          }
+
           .followups-main {
+            width: 100% !important;
+            max-width: 100% !important;
+            flex: 1 1 auto !important;
+            min-width: 0 !important;
+            box-sizing: border-box !important;
             padding: 20px 14px !important;
           }
 
@@ -549,10 +564,13 @@ export default function FollowUpsPage() {
             display: flex;
             flex-direction: column;
             gap: 14px;
+            width: 100%;
           }
 
           .followup-card {
+            width: 100%;
             min-width: 0;
+            box-sizing: border-box;
             background: #080d19;
             border: 1px solid #1d293d;
             border-radius: 10px;

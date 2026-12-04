@@ -1,6 +1,6 @@
 ﻿'use client'
-import Sidebar from '../components/Sidebar'
 
+import Sidebar from '../components/Sidebar'
 import { useEffect, useState } from 'react'
 import type { FormEvent, CSSProperties } from 'react'
 import Link from 'next/link'
@@ -165,13 +165,13 @@ export default function LeadsPage() {
   }
 
   return (
-    <main style={styles.page}>
+    <main className="leads-page" style={styles.page}>
       <Sidebar active="/leads" />
 
-      <section style={styles.content}>
+      <section className="leads-content" style={styles.content}>
         <header style={styles.header}>
           <Link href="/" style={styles.backLink}>
-            â† Back to Dashboard
+            Back to Dashboard
           </Link>
 
           <div>
@@ -270,71 +270,240 @@ export default function LeadsPage() {
         <section style={styles.card}>
           <h2 style={styles.cardHeading}>Recent Leads</h2>
 
-          {statusError && (
-            <p style={styles.error}>{statusError}</p>
-          )}
+          {statusError && <p style={styles.error}>{statusError}</p>}
 
           {leads.length === 0 ? (
             <p style={styles.emptyText}>
               No leads found for this account yet.
             </p>
           ) : (
-            <div style={styles.tableWrapper}>
-              <table style={styles.table}>
-                <thead>
-                  <tr>
-                    <th style={styles.th}>Name</th>
-                    <th style={styles.th}>Email</th>
-                    <th style={styles.th}>Phone</th>
-                    <th style={styles.th}>Enquiry</th>
-                    <th style={styles.th}>AI Response</th>
-                    <th style={styles.th}>Status</th>
-                  </tr>
-                </thead>
-
-                <tbody>
-                  {leads.map((lead) => (
-                    <tr key={lead.id}>
-                      <td style={styles.td}>{lead.name}</td>
-                      <td style={styles.td}>{lead.email}</td>
-                      <td style={styles.td}>{lead.phone}</td>
-                      <td style={styles.td}>{lead.enquiry}</td>
-                      <td style={styles.aiResponse}>
-                        {lead.ai_response || 'No AI response available.'}
-                      </td>
-                      <td style={styles.td}>
-                        <select
-                          style={styles.statusSelect}
-                          value={lead.status}
-                          disabled={updatingLeadId === lead.id}
-                          onChange={(event) =>
-                            handleStatusChange(
-                              lead.id,
-                              event.target.value
-                            )
-                          }
-                        >
-                          {leadStatuses.map((status) => (
-                            <option key={status} value={status}>
-                              {status}
-                            </option>
-                          ))}
-                        </select>
-
-                        {updatingLeadId === lead.id && (
-                          <p style={styles.updatingText}>
-                            Saving...
-                          </p>
-                        )}
-                      </td>
+            <>
+              <div className="lead-desktop-table" style={styles.tableWrapper}>
+                <table style={styles.table}>
+                  <thead>
+                    <tr>
+                      <th style={styles.th}>Name</th>
+                      <th style={styles.th}>Email</th>
+                      <th style={styles.th}>Phone</th>
+                      <th style={styles.th}>Enquiry</th>
+                      <th style={styles.th}>AI Response</th>
+                      <th style={styles.th}>Status</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+
+                  <tbody>
+                    {leads.map((lead) => (
+                      <tr key={lead.id}>
+                        <td style={styles.td}>{lead.name}</td>
+                        <td style={styles.td}>{lead.email}</td>
+                        <td style={styles.td}>{lead.phone}</td>
+                        <td style={styles.td}>{lead.enquiry}</td>
+                        <td style={styles.aiResponse}>
+                          {lead.ai_response || 'No AI response available.'}
+                        </td>
+                        <td style={styles.td}>
+                          <select
+                            style={styles.statusSelect}
+                            value={lead.status}
+                            disabled={updatingLeadId === lead.id}
+                            onChange={(event) =>
+                              handleStatusChange(lead.id, event.target.value)
+                            }
+                          >
+                            {leadStatuses.map((status) => (
+                              <option key={status} value={status}>
+                                {status}
+                              </option>
+                            ))}
+                          </select>
+                          {updatingLeadId === lead.id && (
+                            <p style={styles.updatingText}>Saving...</p>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="lead-mobile-list">
+                {leads.map((lead) => (
+                  <article key={lead.id} className="lead-mobile-card">
+                    <div className="lead-mobile-heading">
+                      <h3>{lead.name}</h3>
+                      <span className="lead-mobile-status">{lead.status}</span>
+                    </div>
+
+                    <div className="lead-mobile-details">
+                      <p><strong>Email</strong><span>{lead.email}</span></p>
+                      <p><strong>Phone</strong><span>{lead.phone}</span></p>
+                    </div>
+
+                    <div className="lead-mobile-section">
+                      <strong>Enquiry</strong>
+                      <p>{lead.enquiry}</p>
+                    </div>
+
+                    <div className="lead-mobile-section">
+                      <strong>AI Response</strong>
+                      <p>{lead.ai_response || 'No AI response available.'}</p>
+                    </div>
+
+                    <div className="lead-mobile-edit">
+                      <label htmlFor={`mobile-status-${lead.id}`}>
+                        Update status
+                      </label>
+                      <select
+                        id={`mobile-status-${lead.id}`}
+                        style={styles.statusSelect}
+                        value={lead.status}
+                        disabled={updatingLeadId === lead.id}
+                        onChange={(event) =>
+                          handleStatusChange(lead.id, event.target.value)
+                        }
+                      >
+                        {leadStatuses.map((status) => (
+                          <option key={status} value={status}>
+                            {status}
+                          </option>
+                        ))}
+                      </select>
+                      {updatingLeadId === lead.id && (
+                        <span className="lead-saving">Saving...</span>
+                      )}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </>
           )}
         </section>
       </section>
+
+      <style jsx>{`
+        .lead-mobile-list {
+          display: none;
+        }
+
+        @media (max-width: 700px) {
+          .leads-page {
+            flex-direction: column !important;
+            width: 100%;
+            min-height: 100vh;
+          }
+
+          .leads-content {
+            width: 100%;
+            min-width: 0;
+            box-sizing: border-box;
+            padding: 20px 14px !important;
+          }
+
+          .lead-desktop-table {
+            display: none !important;
+          }
+
+          .lead-mobile-list {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr);
+            gap: 14px;
+            width: 100%;
+          }
+
+          .lead-mobile-card {
+            min-width: 0;
+            box-sizing: border-box;
+            padding: 16px;
+            border: 1px solid #293952;
+            border-radius: 10px;
+            background: #0b1424;
+            overflow-wrap: anywhere;
+          }
+
+          .lead-mobile-heading {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin-bottom: 16px;
+          }
+
+          .lead-mobile-heading h3 {
+            color: #ffffff;
+            font-size: 17px;
+            margin: 0;
+          }
+
+          .lead-mobile-status {
+            color: #9fc5ff;
+            background: #1d3760;
+            border-radius: 6px;
+            padding: 5px 9px;
+            font-size: 12px;
+          }
+
+          .lead-mobile-details {
+            display: grid;
+            gap: 10px;
+            margin-bottom: 16px;
+          }
+
+          .lead-mobile-details p {
+            display: grid;
+            gap: 4px;
+            margin: 0;
+            color: #c6d8f5;
+            font-size: 13px;
+            overflow-wrap: anywhere;
+          }
+
+          .lead-mobile-details strong,
+          .lead-mobile-section strong {
+            color: #9aa9bf;
+            font-size: 12px;
+          }
+
+          .lead-mobile-section {
+            border-top: 1px solid #293952;
+            padding-top: 12px;
+            margin-top: 12px;
+          }
+
+          .lead-mobile-section p {
+            color: #c6d8f5;
+            font-size: 13px;
+            line-height: 1.6;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            margin: 7px 0 0;
+          }
+
+          .lead-mobile-edit {
+            display: grid;
+            gap: 8px;
+            border-top: 1px solid #293952;
+            padding-top: 14px;
+            margin-top: 14px;
+          }
+
+          .lead-mobile-edit label {
+            color: #9aa9bf;
+            font-size: 13px;
+            font-weight: 600;
+          }
+
+          .lead-mobile-edit select {
+            width: 100%;
+            box-sizing: border-box;
+          }
+
+          .lead-saving {
+            color: #9aa9bf;
+            font-size: 12px;
+          }
+        }
+      `}</style>
     </main>
   )
 }
@@ -347,55 +516,18 @@ const styles: Record<string, CSSProperties> = {
     color: '#ffffff',
     fontFamily: 'Arial, sans-serif',
   },
-  sidebar: {
-    width: '240px',
-    flexShrink: 0,
-    background: '#0d1525',
-    borderRight: '1px solid #1d293d',
-    padding: '30px 20px',
-    boxSizing: 'border-box',
-  },
-  logo: {
-    fontSize: '23px',
-    margin: '0 0 50px',
-  },
-  logoAI: {
-    color: '#3985ff',
-  },
-  menuLabel: {
-    color: '#71819b',
-    fontSize: '11px',
-    letterSpacing: '1.5px',
-    marginBottom: '15px',
-  },
-  navLink: {
-    display: 'block',
-    color: '#aab6c9',
-    textDecoration: 'none',
-    padding: '13px',
-    borderRadius: '8px',
-    marginBottom: '8px',
-  },
-  activeLink: {
-    display: 'block',
-    color: '#ffffff',
-    background: '#1d3760',
-    textDecoration: 'none',
-    padding: '13px',
-    borderRadius: '8px',
-    marginBottom: '8px',
-  },
   content: {
     flex: 1,
     minWidth: 0,
     padding: '35px',
+    boxSizing: 'border-box',
   },
   header: {
     display: 'flex',
     justifyContent: 'flex-start',
     alignItems: 'center',
     flexWrap: 'wrap',
-    gap: '25px',
+    gap: '20px',
     marginBottom: '30px',
   },
   heading: {
@@ -411,21 +543,22 @@ const styles: Record<string, CSSProperties> = {
     textDecoration: 'none',
   },
   stats: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    gap: '18px',
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
+    gap: '14px',
     marginBottom: '25px',
   },
   statCard: {
     background: '#111a2b',
     border: '1px solid #1d293d',
-    padding: '22px',
+    padding: '20px',
     borderRadius: '12px',
-    minWidth: '190px',
+    minWidth: 0,
   },
   statLabel: {
     color: '#9aa9bf',
     margin: '0 0 10px',
+    fontSize: '14px',
   },
   statNumber: {
     fontSize: '28px',
@@ -437,6 +570,8 @@ const styles: Record<string, CSSProperties> = {
     padding: '25px',
     borderRadius: '12px',
     marginBottom: '25px',
+    minWidth: 0,
+    boxSizing: 'border-box',
   },
   cardHeading: {
     fontSize: '20px',
@@ -447,6 +582,7 @@ const styles: Record<string, CSSProperties> = {
     display: 'flex',
     flexDirection: 'column',
     gap: '17px',
+    width: '100%',
     maxWidth: '650px',
   },
   label: {
@@ -476,6 +612,8 @@ const styles: Record<string, CSSProperties> = {
     minHeight: '100px',
     resize: 'vertical',
     fontFamily: 'Arial, sans-serif',
+    width: '100%',
+    boxSizing: 'border-box',
   },
   submitButton: {
     padding: '14px 20px',
@@ -489,7 +627,7 @@ const styles: Record<string, CSSProperties> = {
     alignSelf: 'flex-start',
   },
   statusSelect: {
-    padding: '9px',
+    padding: '10px',
     background: '#0b1424',
     color: '#ffffff',
     border: '1px solid #34445e',
@@ -510,11 +648,13 @@ const styles: Record<string, CSSProperties> = {
   error: {
     color: '#f87171',
     margin: '0 0 12px',
+    overflowWrap: 'anywhere',
   },
   emptyText: {
     color: '#9aa9bf',
   },
   tableWrapper: {
+    width: '100%',
     overflowX: 'auto',
   },
   table: {
