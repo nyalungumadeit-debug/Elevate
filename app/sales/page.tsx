@@ -30,6 +30,16 @@ type Lead = {
   status: string
 }
 
+type SortOption = 'newest' | 'oldest' | 'status' | 'highest' | 'lowest'
+
+const sortOptions: { value: SortOption; label: string }[] = [
+  { value: 'newest', label: 'Newest First' },
+  { value: 'oldest', label: 'Oldest First' },
+  { value: 'status', label: 'Payment Status' },
+  { value: 'highest', label: 'Highest Amount' },
+  { value: 'lowest', label: 'Lowest Amount' },
+]
+
 function getLocalDate() {
   const now = new Date()
   const localDate = new Date(
@@ -47,16 +57,13 @@ function formatCurrency(amount: number) {
 }
 
 function getPaymentStatusOrder(status: string) {
-  switch (status) {
-    case 'Paid':
-      return 0
-    case 'Partially Paid':
-      return 1
-    case 'Unpaid':
-      return 2
-    default:
-      return 3
-  }
+  const normalized = status.trim().toLowerCase()
+
+  if (normalized === 'paid' || normalized === 'fully paid') return 0
+  if (normalized === 'partially paid' || normalized === 'partial') return 1
+  if (normalized === 'unpaid') return 2
+
+  return 3
 }
 
 export default function SalesPage() {
@@ -67,6 +74,7 @@ export default function SalesPage() {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
+  const [sortBy, setSortBy] = useState<SortOption>('newest')
 
   const [leadId, setLeadId] = useState('')
   const [customerName, setCustomerName] = useState('')
@@ -80,21 +88,26 @@ export default function SalesPage() {
   const [dueDate, setDueDate] = useState('')
   const [notes, setNotes] = useState('')
 
-  const [paymentAmounts, setPaymentAmounts] = useState<
-    Record<string, string>
-  >({})
-  const [paymentMethods, setPaymentMethods] = useState<
-    Record<string, string>
-  >({})
-  const [processingPaymentId, setProcessingPaymentId] = useState<
-    string | null
-  >(null)
+  const [paymentAmounts, setPaymentAmounts] = useState<Record<string, string>>({})
+  const [paymentMethods, setPaymentMethods] = useState<Record<string, string>>({})
+  const [processingPaymentId, setProcessingPaymentId] = useState<string | null>(null)
 
-  const sortedSales = [...sales].sort(
-    (a, b) =>
-      getPaymentStatusOrder(a.payment_status) -
-      getPaymentStatusOrder(b.payment_status)
-  )
+  const sortedSales = [...sales].sort((a, b) => {
+    switch (sortBy) {
+      case 'newest':
+        return new Date(b.sale_date).getTime() - new Date(a.sale_date).getTime()
+      case 'oldest':
+        return new Date(a.sale_date).getTime() - new Date(b.sale_date).getTime()
+      case 'status':
+        return getPaymentStatusOrder(a.payment_status) - getPaymentStatusOrder(b.payment_status)
+      case 'highest':
+        return Number(b.total_amount) - Number(a.total_amount)
+      case 'lowest':
+        return Number(a.total_amount) - Number(b.total_amount)
+      default:
+        return 0
+    }
+  })
 
   async function getAccessToken() {
     const { data, error } = await supabase.auth.getSession()
@@ -112,13 +125,9 @@ export default function SalesPage() {
 
     try {
       const token = await getAccessToken()
-
       const response = await fetch('/api/sales', {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
+        headers: { Authorization: `Bearer ${token}` },
       })
-
       const result = await response.json()
 
       if (!response.ok) {
@@ -127,9 +136,7 @@ export default function SalesPage() {
 
       setSales(result.sales ?? [])
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Unable to load sales.'
-      )
+      setError(err instanceof Error ? err.message : 'Unable to load sales.')
     } finally {
       setLoading(false)
     }
@@ -140,13 +147,9 @@ export default function SalesPage() {
 
     try {
       const token = await getAccessToken()
-
       const response = await fetch('/api/leads', {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
+        headers: { Authorization: `Bearer ${token}` },
       })
-
       const result = await response.json()
 
       if (!response.ok) {
@@ -155,9 +158,7 @@ export default function SalesPage() {
 
       setLeads(result.leads ?? [])
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Unable to load leads.'
-      )
+      setError(err instanceof Error ? err.message : 'Unable to load leads.')
     } finally {
       setLeadsLoading(false)
     }
@@ -171,12 +172,9 @@ export default function SalesPage() {
 
   function handleLeadSelection(selectedId: string) {
     setLeadId(selectedId)
-
     if (!selectedId) return
 
-    const selectedLead = leads.find(
-      (lead) => lead.id === selectedId
-    )
+    const selectedLead = leads.find((lead) => lead.id === selectedId)
 
     if (selectedLead) {
       setCustomerName(selectedLead.name || '')
@@ -193,7 +191,6 @@ export default function SalesPage() {
 
     try {
       const token = await getAccessToken()
-
       const response = await fetch('/api/sales', {
         method: 'POST',
         headers: {
@@ -236,9 +233,7 @@ export default function SalesPage() {
       setMessage('Sale created successfully.')
       await loadSales()
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Unable to save sale.'
-      )
+      setError(err instanceof Error ? err.message : 'Unable to save sale.')
     } finally {
       setSaving(false)
     }
@@ -255,13 +250,10 @@ export default function SalesPage() {
       return
     }
 
-    const outstanding =
-      Number(sale.total_amount) - Number(sale.amount_paid)
+    const outstanding = Number(sale.total_amount) - Number(sale.amount_paid)
 
     if (paymentAmount > outstanding) {
-      setError(
-        `Payment cannot exceed the outstanding balance of ${formatCurrency(outstanding)}.`
-      )
+      setError(`Payment cannot exceed the outstanding balance of ${formatCurrency(outstanding)}.`)
       return
     }
 
@@ -269,7 +261,6 @@ export default function SalesPage() {
 
     try {
       const token = await getAccessToken()
-
       const response = await fetch(`/api/sales/${sale.id}`, {
         method: 'PATCH',
         headers: {
@@ -289,53 +280,27 @@ export default function SalesPage() {
       }
 
       setSales((current) =>
-        current.map((item) =>
-          item.id === sale.id ? result.sale : item
-        )
+        current.map((item) => item.id === sale.id ? result.sale : item)
       )
 
-      setPaymentAmounts((current) => ({
-        ...current,
-        [sale.id]: '',
-      }))
-
-      setMessage(
-        `Payment of ${formatCurrency(paymentAmount)} recorded for ${sale.customer_name}.`
-      )
+      setPaymentAmounts((current) => ({ ...current, [sale.id]: '' }))
+      setMessage(`Payment of ${formatCurrency(paymentAmount)} recorded for ${sale.customer_name}.`)
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to record payment.'
-      )
+      setError(err instanceof Error ? err.message : 'Unable to record payment.')
     } finally {
       setProcessingPaymentId(null)
     }
   }
 
-  const totalSales = sales.reduce(
-    (sum, sale) => sum + Number(sale.total_amount),
-    0
-  )
-
-  const revenueReceived = sales.reduce(
-    (sum, sale) => sum + Number(sale.amount_paid),
-    0
-  )
-
+  const totalSales = sales.reduce((sum, sale) => sum + Number(sale.total_amount), 0)
+  const revenueReceived = sales.reduce((sum, sale) => sum + Number(sale.amount_paid), 0)
   const outstandingAmount = sales.reduce(
-    (sum, sale) =>
-      sum +
-      Math.max(
-        Number(sale.total_amount) - Number(sale.amount_paid),
-        0
-      ),
+    (sum, sale) => sum + Math.max(Number(sale.total_amount) - Number(sale.amount_paid), 0),
     0
   )
 
   function renderPaymentControls(sale: Sale) {
-    const outstanding =
-      Number(sale.total_amount) - Number(sale.amount_paid)
+    const outstanding = Number(sale.total_amount) - Number(sale.amount_paid)
 
     if (outstanding <= 0) {
       return <span style={styles.success}>Fully paid</span>
@@ -352,10 +317,7 @@ export default function SalesPage() {
           placeholder="Amount (R)"
           value={paymentAmounts[sale.id] ?? ''}
           onChange={(event) =>
-            setPaymentAmounts((current) => ({
-              ...current,
-              [sale.id]: event.target.value,
-            }))
+            setPaymentAmounts((current) => ({ ...current, [sale.id]: event.target.value }))
           }
         />
 
@@ -363,10 +325,7 @@ export default function SalesPage() {
           style={styles.paymentInput}
           value={paymentMethods[sale.id] ?? 'EFT'}
           onChange={(event) =>
-            setPaymentMethods((current) => ({
-              ...current,
-              [sale.id]: event.target.value,
-            }))
+            setPaymentMethods((current) => ({ ...current, [sale.id]: event.target.value }))
           }
         >
           <option value="EFT">EFT</option>
@@ -381,24 +340,22 @@ export default function SalesPage() {
           disabled={processingPaymentId === sale.id}
           onClick={() => handleRecordPayment(sale)}
         >
-          {processingPaymentId === sale.id
-            ? 'Saving...'
-            : 'Record Payment'}
+          {processingPaymentId === sale.id ? 'Saving...' : 'Record Payment'}
         </button>
       </div>
     )
   }
 
   function renderStatus(sale: Sale) {
+    const status = sale.payment_status.trim().toLowerCase()
+    const isPaid = status === 'paid' || status === 'fully paid'
+    const isPartial = status === 'partially paid' || status === 'partial'
+
     return (
       <span
         style={{
           ...styles.status,
-          ...(sale.payment_status === 'Paid'
-            ? styles.paidStatus
-            : sale.payment_status === 'Partially Paid'
-              ? styles.partialStatus
-              : styles.unpaidStatus),
+          ...(isPaid ? styles.paidStatus : isPartial ? styles.partialStatus : styles.unpaidStatus),
         }}
       >
         {sale.payment_status}
@@ -412,10 +369,7 @@ export default function SalesPage() {
 
       <section className="sales-content" style={styles.content}>
         <header style={styles.header}>
-          <Link href="/" style={styles.backLink}>
-            Back to Dashboard
-          </Link>
-
+          <Link href="/" style={styles.backLink}>Back to Dashboard</Link>
           <div>
             <h1 style={styles.heading}>Sales Management</h1>
             <p style={styles.subtitle}>
@@ -427,30 +381,19 @@ export default function SalesPage() {
         <div style={styles.stats}>
           <div style={styles.statCard}>
             <p style={styles.statLabel}>Total Sales</p>
-            <h2 style={styles.statNumber}>
-              {loading ? 'Loading...' : formatCurrency(totalSales)}
-            </h2>
+            <h2 style={styles.statNumber}>{loading ? 'Loading...' : formatCurrency(totalSales)}</h2>
           </div>
-
           <div style={styles.statCard}>
             <p style={styles.statLabel}>Revenue Received</p>
-            <h2 style={styles.statNumber}>
-              {loading ? 'Loading...' : formatCurrency(revenueReceived)}
-            </h2>
+            <h2 style={styles.statNumber}>{loading ? 'Loading...' : formatCurrency(revenueReceived)}</h2>
           </div>
-
           <div style={styles.statCard}>
             <p style={styles.statLabel}>Outstanding</p>
-            <h2 style={styles.statNumber}>
-              {loading ? 'Loading...' : formatCurrency(outstandingAmount)}
-            </h2>
+            <h2 style={styles.statNumber}>{loading ? 'Loading...' : formatCurrency(outstandingAmount)}</h2>
           </div>
-
           <div style={styles.statCard}>
             <p style={styles.statLabel}>Number of Sales</p>
-            <h2 style={styles.statNumber}>
-              {loading ? 'Loading...' : sales.length}
-            </h2>
+            <h2 style={styles.statNumber}>{loading ? 'Loading...' : sales.length}</h2>
           </div>
         </div>
 
@@ -463,34 +406,24 @@ export default function SalesPage() {
               <select
                 style={styles.input}
                 value={leadId}
-                onChange={(event) =>
-                  handleLeadSelection(event.target.value)
-                }
+                onChange={(event) => handleLeadSelection(event.target.value)}
               >
                 <option value="">
-                  {leadsLoading
-                    ? 'Loading leads...'
-                    : 'No linked lead'}
+                  {leadsLoading ? 'Loading leads...' : 'No linked lead'}
                 </option>
-
                 {leads.map((lead) => (
                   <option key={lead.id} value={lead.id}>
-                    {lead.name}
-                    {lead.email ? ` (${lead.email})` : ''}
-                    {` - ${lead.status}`}
+                    {lead.name}{lead.email ? ` (${lead.email})` : ''}{` - ${lead.status}`}
                   </option>
                 ))}
               </select>
-
               <span style={styles.helperText}>
                 Selecting a lead automatically fills in their contact details.
               </span>
             </label>
 
             {!leadsLoading && leads.length === 0 && (
-              <p style={styles.helperText}>
-                No leads are currently available to link.
-              </p>
+              <p style={styles.helperText}>No leads are currently available to link.</p>
             )}
 
             <label style={styles.label}>
@@ -549,7 +482,6 @@ export default function SalesPage() {
                   required
                 />
               </label>
-
               <label style={styles.label}>
                 Amount Already Paid (R)
                 <input
@@ -589,7 +521,6 @@ export default function SalesPage() {
                   required
                 />
               </label>
-
               <label style={styles.label}>
                 Due Date
                 <input
@@ -611,18 +542,35 @@ export default function SalesPage() {
               />
             </label>
 
-            <button
-              type="submit"
-              disabled={saving}
-              style={styles.submitButton}
-            >
+            <button type="submit" disabled={saving} style={styles.submitButton}>
               {saving ? 'Saving Sale...' : 'Record Sale'}
             </button>
           </form>
         </section>
 
         <section style={styles.card}>
-          <h2 style={styles.cardHeading}>Sales History</h2>
+          <div className="sales-history-header">
+            <h2 style={styles.cardHeading}>Sales History</h2>
+            <div style={styles.sortArea}>
+              <span style={styles.sortTitle}>Sort Sales By</span>
+              <div style={styles.sortButtons}>
+                {sortOptions.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={sortBy === option.value}
+                    onClick={() => setSortBy(option.value)}
+                    style={{
+                      ...styles.sortButton,
+                      ...(sortBy === option.value ? styles.activeSortButton : {}),
+                    }}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
 
           {message && <p style={styles.success}>{message}</p>}
           {error && <p style={styles.error}>{error}</p>}
@@ -630,9 +578,7 @@ export default function SalesPage() {
           {loading ? (
             <p style={styles.emptyText}>Loading sales...</p>
           ) : sales.length === 0 ? (
-            <p style={styles.emptyText}>
-              No sales recorded yet. Create your first sale above.
-            </p>
+            <p style={styles.emptyText}>No sales recorded yet. Create your first sale above.</p>
           ) : (
             <>
               <div className="sales-desktop-table" style={styles.tableWrapper}>
@@ -649,12 +595,9 @@ export default function SalesPage() {
                       <th style={styles.th}>Record Payment</th>
                     </tr>
                   </thead>
-
                   <tbody>
                     {sortedSales.map((sale) => {
-                      const outstanding =
-                        Number(sale.total_amount) - Number(sale.amount_paid)
-
+                      const outstanding = Number(sale.total_amount) - Number(sale.amount_paid)
                       return (
                         <tr key={sale.id}>
                           <td style={styles.td}>
@@ -664,20 +607,12 @@ export default function SalesPage() {
                             </div>
                           </td>
                           <td style={styles.td}>{sale.description}</td>
-                          <td style={styles.td}>
-                            {formatCurrency(Number(sale.total_amount))}
-                          </td>
-                          <td style={styles.td}>
-                            {formatCurrency(Number(sale.amount_paid))}
-                          </td>
-                          <td style={styles.td}>
-                            {formatCurrency(outstanding)}
-                          </td>
+                          <td style={styles.td}>{formatCurrency(Number(sale.total_amount))}</td>
+                          <td style={styles.td}>{formatCurrency(Number(sale.amount_paid))}</td>
+                          <td style={styles.td}>{formatCurrency(outstanding)}</td>
                           <td style={styles.td}>{renderStatus(sale)}</td>
                           <td style={styles.td}>{sale.sale_date}</td>
-                          <td style={styles.td}>
-                            {renderPaymentControls(sale)}
-                          </td>
+                          <td style={styles.td}>{renderPaymentControls(sale)}</td>
                         </tr>
                       )
                     })}
@@ -687,51 +622,22 @@ export default function SalesPage() {
 
               <div className="sales-mobile-list">
                 {sortedSales.map((sale) => {
-                  const outstanding =
-                    Number(sale.total_amount) - Number(sale.amount_paid)
-
+                  const outstanding = Number(sale.total_amount) - Number(sale.amount_paid)
                   return (
                     <article className="sales-mobile-card" key={sale.id}>
                       <div className="sales-mobile-heading">
                         <h3>{sale.customer_name}</h3>
                         {renderStatus(sale)}
                       </div>
-
-                      <p className="sales-mobile-description">
-                        {sale.description}
-                      </p>
-
+                      <p className="sales-mobile-description">{sale.description}</p>
                       <div className="sales-mobile-details">
-                        <p>
-                          <strong>Total</strong>
-                          <span>{formatCurrency(Number(sale.total_amount))}</span>
-                        </p>
-                        <p>
-                          <strong>Paid</strong>
-                          <span>{formatCurrency(Number(sale.amount_paid))}</span>
-                        </p>
-                        <p>
-                          <strong>Outstanding</strong>
-                          <span>{formatCurrency(outstanding)}</span>
-                        </p>
-                        <p>
-                          <strong>Sale Date</strong>
-                          <span>{sale.sale_date}</span>
-                        </p>
-                        {sale.customer_email && (
-                          <p>
-                            <strong>Email</strong>
-                            <span>{sale.customer_email}</span>
-                          </p>
-                        )}
-                        {sale.customer_phone && (
-                          <p>
-                            <strong>Phone</strong>
-                            <span>{sale.customer_phone}</span>
-                          </p>
-                        )}
+                        <p><strong>Total</strong><span>{formatCurrency(Number(sale.total_amount))}</span></p>
+                        <p><strong>Paid</strong><span>{formatCurrency(Number(sale.amount_paid))}</span></p>
+                        <p><strong>Outstanding</strong><span>{formatCurrency(outstanding)}</span></p>
+                        <p><strong>Sale Date</strong><span>{sale.sale_date}</span></p>
+                        {sale.customer_email && <p><strong>Email</strong><span>{sale.customer_email}</span></p>}
+                        {sale.customer_phone && <p><strong>Phone</strong><span>{sale.customer_phone}</span></p>}
                       </div>
-
                       <div className="sales-mobile-payment">
                         <strong>Record Payment</strong>
                         {renderPaymentControls(sale)}
@@ -746,6 +652,18 @@ export default function SalesPage() {
       </section>
 
       <style jsx>{`
+        .sales-history-header {
+          display: flex;
+          flex-direction: column;
+          align-items: stretch;
+          gap: 18px;
+          margin-bottom: 22px;
+        }
+
+        .sales-history-header h2 {
+          margin-bottom: 0 !important;
+        }
+
         .sales-mobile-list {
           display: none;
         }
@@ -845,10 +763,6 @@ export default function SalesPage() {
             display: block;
             margin-bottom: 10px;
           }
-
-          .sales-mobile-payment :global(.payment-placeholder) {
-            display: block;
-          }
         }
       `}</style>
     </main>
@@ -926,7 +840,7 @@ const styles: Record<string, CSSProperties> = {
   cardHeading: {
     fontSize: '20px',
     marginTop: 0,
-    marginBottom: '22px',
+    marginBottom: '0',
   },
   form: {
     display: 'flex',
@@ -1074,5 +988,37 @@ const styles: Record<string, CSSProperties> = {
   },
   emptyText: {
     color: '#9aa9bf',
+  },
+  sortArea: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '10px',
+    width: '100%',
+  },
+  sortTitle: {
+    color: '#9aa9bf',
+    fontSize: '13px',
+    fontWeight: 600,
+  },
+  sortButtons: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: '9px',
+    width: '100%',
+  },
+  sortButton: {
+    padding: '11px 15px',
+    background: '#0b1424',
+    color: '#c6d8f5',
+    border: '1px solid #34445e',
+    borderRadius: '7px',
+    fontSize: '13px',
+    fontWeight: 600,
+    cursor: 'pointer',
+  },
+  activeSortButton: {
+    background: '#2878ed',
+    color: '#ffffff',
+    border: '1px solid #5c9aff',
   },
 }
