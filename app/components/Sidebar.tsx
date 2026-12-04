@@ -36,7 +36,7 @@ export default function Sidebar({ active }: { active: string }) {
         })}
       </nav>
 
-      <style jsx>{`
+      <style jsx global>{`
         .nexaflow-sidebar {
           width: 240px;
           flex: 0 0 240px;
@@ -68,22 +68,34 @@ export default function Sidebar({ active }: { active: string }) {
         .nexaflow-navigation {
           display: flex;
           flex-direction: column;
-          gap: 8px;
+          gap: 10px;
         }
 
-        .nexaflow-nav-link {
+        .nexaflow-sidebar .nexaflow-nav-link {
           display: block;
-          color: #aab6c9;
-          background: transparent;
+          box-sizing: border-box;
+          color: #c0cce0;
+          background: #111d31;
           text-decoration: none;
-          padding: 13px;
+          padding: 14px 13px;
+          border: 1px solid #30476a;
           border-radius: 8px;
-          font-size: 16px;
+          font-size: 18px;
+          font-weight: 500;
+          transition: background 0.2s, border-color 0.2s;
         }
 
-        .nexaflow-nav-link.active {
+        .nexaflow-sidebar .nexaflow-nav-link:hover {
+          color: #fff;
+          background: #1a2b46;
+          border-color: #3985ff;
+        }
+
+        .nexaflow-sidebar .nexaflow-nav-link.active {
           color: #fff;
           background: #1d3760;
+          border: 1px solid #3985ff;
+          font-weight: 600;
         }
 
         @media (max-width: 700px) {
@@ -111,7 +123,7 @@ export default function Sidebar({ active }: { active: string }) {
             gap: 7px;
           }
 
-          .nexaflow-nav-link {
+          .nexaflow-sidebar .nexaflow-nav-link {
             padding: 11px 8px;
             text-align: center;
             font-size: 14px;
