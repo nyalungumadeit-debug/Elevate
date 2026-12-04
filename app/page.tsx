@@ -68,10 +68,11 @@ export default function Dashboard() {
         const { data, error } = await supabase.auth.getSession()
 
         if (error) throw new Error(error.message)
+
         if (!data.session) {
-  window.location.replace('/login')
-  return
-}
+          window.location.replace('/login')
+          return
+        }
 
         const accessToken = data.session.access_token
         const headers = {
@@ -130,6 +131,7 @@ export default function Dashboard() {
         )
 
         const convertedLeadCount = convertedLeadIds.size
+
         const calculatedConversionRate =
           result.totalLeads > 0
             ? (convertedLeadCount / result.totalLeads) * 100
@@ -194,14 +196,16 @@ export default function Dashboard() {
   }
 
   return (
-    <main style={styles.page}>
+    <main className="dashboard-page" style={styles.page}>
       <Sidebar active="/" />
 
       <section style={styles.content}>
         <header style={styles.header}>
           <div>
             <h1 style={styles.heading}>Dashboard</h1>
-            <p style={styles.subtitle}>Welcome to your NexaFlow AI workspace.</p>
+            <p style={styles.subtitle}>
+              Welcome to your NexaFlow AI workspace.
+            </p>
           </div>
         </header>
 
@@ -266,11 +270,13 @@ export default function Dashboard() {
               <div key={feature.number} style={styles.featureCard}>
                 <span style={styles.featureNumber}>{feature.number}</span>
                 <h3 style={styles.featureTitle}>{feature.title}</h3>
-                <p style={styles.featureDescription}>{feature.description}</p>
+                <p style={styles.featureDescription}>
+                  {feature.description}
+                </p>
 
                 {feature.available && feature.href ? (
                   <Link href={feature.href} style={styles.featureLink}>
-                    Open feature →
+                    Open feature {'→'}
                   </Link>
                 ) : (
                   <span style={styles.comingSoon}>Coming soon</span>
@@ -280,6 +286,16 @@ export default function Dashboard() {
           </div>
         </section>
       </section>
+
+      <style jsx>{`
+        @media (max-width: 700px) {
+          .dashboard-page {
+            flex-direction: column !important;
+            width: 100%;
+            min-width: 0;
+          }
+        }
+      `}</style>
     </main>
   )
 }
@@ -292,43 +308,12 @@ const styles: Record<string, React.CSSProperties> = {
     color: '#ffffff',
     fontFamily: 'Arial, sans-serif',
   },
-  sidebar: {
-    width: '240px',
-    flexShrink: 0,
-    background: '#0d1525',
-    borderRight: '1px solid #1d293d',
-    padding: '30px 20px',
+  content: {
+    flex: 1,
+    minWidth: 0,
+    padding: '35px',
     boxSizing: 'border-box',
   },
-  logo: {
-    fontSize: '23px',
-    margin: '0 0 50px',
-  },
-  logoAI: { color: '#3985ff' },
-  menuLabel: {
-    color: '#71819b',
-    fontSize: '11px',
-    letterSpacing: '1.5px',
-    marginBottom: '15px',
-  },
-  navLink: {
-    display: 'block',
-    color: '#aab6c9',
-    textDecoration: 'none',
-    padding: '13px',
-    borderRadius: '8px',
-    marginBottom: '8px',
-  },
-  activeLink: {
-    display: 'block',
-    color: '#ffffff',
-    background: '#1d3760',
-    textDecoration: 'none',
-    padding: '13px',
-    borderRadius: '8px',
-    marginBottom: '8px',
-  },
-  content: { flex: 1, minWidth: 0, padding: '35px' },
   header: { marginBottom: '35px' },
   heading: { fontSize: '30px', margin: '0 0 8px' },
   subtitle: { color: '#8d9bb1', margin: 0 },
@@ -351,6 +336,8 @@ const styles: Record<string, React.CSSProperties> = {
     border: '1px solid #1d293d',
     padding: '22px',
     borderRadius: '12px',
+    minWidth: 0,
+    boxSizing: 'border-box',
   },
   statLabel: {
     color: '#9aa9bf',
@@ -361,6 +348,7 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: '30px',
     margin: 0,
     minHeight: '36px',
+    overflowWrap: 'anywhere',
   },
   sectionHeading: { fontSize: '22px', margin: '0 0 8px' },
   sectionSubtitle: { color: '#8d9bb1', margin: '0 0 22px' },
@@ -375,6 +363,8 @@ const styles: Record<string, React.CSSProperties> = {
     borderRadius: '12px',
     padding: '22px',
     minHeight: '170px',
+    minWidth: 0,
+    boxSizing: 'border-box',
   },
   featureNumber: {
     color: '#3985ff',

@@ -19,8 +19,31 @@
   }
 }
 
+html,
+body {
+  min-height: 100%;
+  width: 100%;
+  margin: 0;
+}
+
 body {
   background: var(--background);
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
+}
+
+@media (max-width: 700px) {
+  main:has(> .nexaflow-sidebar) {
+    display: flex !important;
+    flex-direction: column !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    box-sizing: border-box;
+  }
+
+  main:has(> .nexaflow-sidebar) > section {
+    width: 100% !important;
+    min-width: 0 !important;
+    box-sizing: border-box;
+  }
 }

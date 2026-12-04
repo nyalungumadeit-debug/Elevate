@@ -13,49 +13,112 @@ const navigation = [
 
 export default function Sidebar({ active }: { active: string }) {
   return (
-    <aside style={{
-      width: '240px',
-      flexShrink: 0,
-      background: '#0d1525',
-      borderRight: '1px solid #1d293d',
-      padding: '30px 20px',
-      boxSizing: 'border-box',
-      minHeight: '100vh',
-    }}>
-      <h2 style={{ fontSize: '23px', margin: '0 0 50px', color: '#ffffff' }}>
-        NexaFlow <span style={{ color: '#3985ff' }}>AI</span>
+    <aside className="nexaflow-sidebar">
+      <h2 className="nexaflow-logo">
+        NexaFlow <span>AI</span>
       </h2>
 
-      <p style={{
-        color: '#71819b',
-        fontSize: '11px',
-        letterSpacing: '1.5px',
-        marginBottom: '15px',
-      }}>
-        MAIN MENU
-      </p>
+      <p className="nexaflow-menu-label">MAIN MENU</p>
 
-      {navigation.map(item => {
-        const selected = active === item.href
+      <nav className="nexaflow-navigation">
+        {navigation.map((item) => {
+          const selected = active === item.href
 
-        return (
-          <Link
-            key={item.href}
-            href={item.href}
-            style={{
-              display: 'block',
-              color: selected ? '#ffffff' : '#aab6c9',
-              background: selected ? '#1d3760' : 'transparent',
-              textDecoration: 'none',
-              padding: '13px',
-              borderRadius: '8px',
-              marginBottom: '8px',
-            }}
-          >
-            {item.label}
-          </Link>
-        )
-      })}
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              className={`nexaflow-nav-link ${selected ? 'active' : ''}`}
+            >
+              {item.label}
+            </Link>
+          )
+        })}
+      </nav>
+
+      <style jsx>{`
+        .nexaflow-sidebar {
+          width: 240px;
+          flex: 0 0 240px;
+          box-sizing: border-box;
+          background: #0d1525;
+          border-right: 1px solid #1d293d;
+          padding: 30px 20px;
+          min-height: 100vh;
+          align-self: stretch;
+        }
+
+        .nexaflow-logo {
+          font-size: 23px;
+          margin: 0 0 50px;
+          color: #fff;
+        }
+
+        .nexaflow-logo span {
+          color: #3985ff;
+        }
+
+        .nexaflow-menu-label {
+          color: #71819b;
+          font-size: 11px;
+          letter-spacing: 1.5px;
+          margin-bottom: 15px;
+        }
+
+        .nexaflow-navigation {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+        }
+
+        .nexaflow-nav-link {
+          display: block;
+          color: #aab6c9;
+          background: transparent;
+          text-decoration: none;
+          padding: 13px;
+          border-radius: 8px;
+          font-size: 16px;
+        }
+
+        .nexaflow-nav-link.active {
+          color: #fff;
+          background: #1d3760;
+        }
+
+        @media (max-width: 700px) {
+          .nexaflow-sidebar {
+            width: 100%;
+            flex: 0 0 auto;
+            min-height: auto;
+            padding: 14px;
+            border-right: none;
+            border-bottom: 1px solid #1d293d;
+          }
+
+          .nexaflow-logo {
+            font-size: 20px;
+            margin: 0 0 12px;
+          }
+
+          .nexaflow-menu-label {
+            margin: 0 0 8px;
+          }
+
+          .nexaflow-navigation {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 7px;
+          }
+
+          .nexaflow-nav-link {
+            padding: 11px 8px;
+            text-align: center;
+            font-size: 14px;
+            white-space: normal;
+          }
+        }
+      `}</style>
     </aside>
   )
 }
