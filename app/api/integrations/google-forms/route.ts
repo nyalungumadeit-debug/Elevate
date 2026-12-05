@@ -120,7 +120,12 @@ console.error('GOOGLE FORMS AUTH DIAGNOSTIC:', {
 })
 
 if (!secret || !suppliedSecret || suppliedSecret !== secret) {
-  return NextResponse.json({ error: 'Unauthorised request.' }, { status: 401 })
+  return NextResponse.json({
+    error: 'Unauthorised request.',
+    serverSecretConfigured: Boolean(secret),
+    requestSecretProvided: Boolean(suppliedSecret),
+    secretsMatch: Boolean(secret && suppliedSecret && suppliedSecret === secret),
+  }, { status: 401 })
 }
 
     const body = await request.json()
