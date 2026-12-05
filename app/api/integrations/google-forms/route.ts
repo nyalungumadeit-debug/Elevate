@@ -164,7 +164,13 @@ export async function POST(request: Request) {
         { status: 500 }
       )
     }
-
+if (isDuplicate) {
+  return NextResponse.json({
+    success: true,
+    duplicate: true,
+    message: 'This customer enquiry was identified as a duplicate and was not imported.',
+  })
+}
     const supabase = getAdminClient()
     const category = categoriseEnquiry(`${subject} ${enquiry}`)
 
