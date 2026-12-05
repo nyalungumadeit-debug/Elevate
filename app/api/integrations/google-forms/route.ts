@@ -110,15 +110,18 @@ Enquiry: ${lead.enquiry}`,
 
 export async function POST(request: Request) {
   try {
-    const secret = process.env.GOOGLE_FORMS_WEBHOOK_SECRET?.trim()
-    const suppliedSecret = request.headers.get('x-google-forms-secret')
+const secret = process.env.GOOGLE_FORMS_WEBHOOK_SECRET?.trim()
+const suppliedSecret = request.headers.get('x-google-forms-secret')
 
-    if (!secret || !suppliedSecret || suppliedSecret !== secret) {
-      return NextResponse.json(
-        { error: 'Unauthorised request.' },
-        { status: 401 }
-      )
-    }
+console.error('GOOGLE FORMS AUTH DIAGNOSTIC:', {
+  serverSecretConfigured: Boolean(secret),
+  requestSecretProvided: Boolean(suppliedSecret),
+  secretsMatch: Boolean(secret && suppliedSecret && suppliedSecret === secret),
+})
+
+if (!secret || !suppliedSecret || suppliedSecret !== secret) {
+  return NextResponse.json({ error: 'Unauthorised request.' }, { status: 401 })
+}
 
     const body = await request.json()
 
