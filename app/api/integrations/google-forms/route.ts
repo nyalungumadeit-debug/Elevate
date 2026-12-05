@@ -111,7 +111,10 @@ Enquiry: ${lead.enquiry}`,
 export async function POST(request: Request) {
   try {
 const secret = process.env.GOOGLE_FORMS_WEBHOOK_SECRET?.trim()
-const suppliedSecret = request.headers.get('x-google-forms-secret')
+const authorization = request.headers.get('authorization')
+const suppliedSecret = authorization?.startsWith('Bearer ')
+  ? authorization.slice(7).trim()
+  : null
 
 console.error('GOOGLE FORMS AUTH DIAGNOSTIC:', {
   serverSecretConfigured: Boolean(secret),
