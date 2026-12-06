@@ -45,6 +45,19 @@ export async function POST(request: Request) {
     }
 
     const data = JSON.parse(body)
+    console.log('WHATSAPP WEBHOOK DIAGNOSTIC:', {
+  object: data.object,
+  entries: data.entry?.length ?? 0,
+  changes: data.entry?.flatMap((entry: any) =>
+    (entry.changes ?? []).map((change: any) => ({
+      field: change.field,
+      phoneNumberId: change.value?.metadata?.phone_number_id,
+      configuredPhoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID?.trim(),
+      messages: change.value?.messages?.length ?? 0,
+      statuses: change.value?.statuses?.length ?? 0,
+    }))
+  ),
+})
 
     const apiKey = process.env.OPENAI_API_KEY?.trim()
     const accessToken = process.env.WHATSAPP_ACCESS_TOKEN?.trim()
