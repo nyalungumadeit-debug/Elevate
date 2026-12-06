@@ -18,39 +18,68 @@ function getSupabaseClient(token: string) {
   })
 }
 
+async function authenticate(request: Request) {
+  const authorization = request.headers.get('authorization')
+
+  if (!authorization?.startsWith('Bearer ')) {
+    return null
+  }
+
+  const token = authorization.slice(7).trim()
+
+  if (!token) return null
+
+  const supabase = getSupabaseClient(token)
+  const { data, error } = await supabase.auth.getUser(token)
+
+  if (error || !data.user) return null
+
+  return {
+    supabase,
+    user: data.user,
+  }
+}
+
+function isValidDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+
+  const date = new Date(`${value}T00:00:00Z`)
+
+  return (
+    !Number.isNaN(date.getTime()) &&
+    date.toISOString().slice(0, 10) === value
+  )
+}
+
+function isValidTime(value: string) {
+  return /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(value)
+}
+
 export async function GET(request: Request) {
   try {
-    const authorization = request.headers.get('authorization')
+    const auth = await authenticate(request)
 
-    if (!authorization?.startsWith('Bearer ')) {
+    if (!auth) {
       return NextResponse.json(
-        { error: 'Please sign in.' },
+        { error: 'Authentication failed. Please sign in.' },
         { status: 401 }
       )
     }
 
-    const token = authorization.slice(7)
-    const supabase = getSupabaseClient(token)
-
-    const { data: authData, error: authError } =
-      await supabase.auth.getUser(token)
-
-    if (authError || !authData.user) {
-      return NextResponse.json(
-        { error: 'Authentication failed.' },
-        { status: 401 }
-      )
-    }
-
-    const { data: appointments, error } = await supabase
+    const { data: appointments, error } = await auth.supabase
       .from('appointments')
       .select('*')
-      .eq('user_id', authData.user.id)
+      .eq('user_id', auth.user.id)
       .order('appointment_date', { ascending: true })
       .order('appointment_time', { ascending: true })
 
     if (error) {
-      throw error
+      console.error('APPOINTMENTS FETCH ERROR:', error.message)
+
+      return NextResponse.json(
+        { error: 'Unable to load appointments.' },
+        { status: 500 }
+      )
     }
 
     return NextResponse.json({
@@ -61,11 +90,7 @@ export async function GET(request: Request) {
     console.error('APPOINTMENTS GET ERROR:', error)
 
     return NextResponse.json(
-      {
-        error: error instanceof Error
-          ? error.message
-          : 'Unable to load appointments.',
-      },
+      { error: 'Unable to load appointments.' },
       { status: 500 }
     )
   }
@@ -73,29 +98,23 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const authorization = request.headers.get('authorization')
+    let body: unknown
 
-    if (!authorization?.startsWith('Bearer ')) {
+    try {
+      body = await request.json()
+    } catch {
       return NextResponse.json(
-        { error: 'Please sign in.' },
-        { status: 401 }
+        { error: 'Invalid request body.' },
+        { status: 400 }
       )
     }
 
-    const token = authorization.slice(7)
-    const supabase = getSupabaseClient(token)
-
-    const { data: authData, error: authError } =
-      await supabase.auth.getUser(token)
-
-    if (authError || !authData.user) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return NextResponse.json(
-        { error: 'Authentication failed.' },
-        { status: 401 }
+        { error: 'Invalid appointment information.' },
+        { status: 400 }
       )
     }
-
-    const body = await request.json()
 
     const {
       customer_name,
@@ -105,38 +124,102 @@ export async function POST(request: Request) {
       appointment_time,
       service,
       notes,
-    } = body
+    } = body as Record<string, unknown>
 
     if (
-      !customer_name?.trim() ||
-      !customer_phone?.trim() ||
-      !appointment_date ||
-      !appointment_time ||
-      !service?.trim()
+      typeof customer_name !== 'string' ||
+      typeof customer_phone !== 'string' ||
+      typeof appointment_date !== 'string' ||
+      typeof appointment_time !== 'string' ||
+      typeof service !== 'string' ||
+      (customer_email !== undefined &&
+        customer_email !== null &&
+        typeof customer_email !== 'string') ||
+      (notes !== undefined &&
+        notes !== null &&
+        typeof notes !== 'string')
     ) {
+      return NextResponse.json(
+        { error: 'Invalid appointment field types.' },
+        { status: 400 }
+      )
+    }
+
+    const name = customer_name.trim()
+    const phone = customer_phone.trim()
+    const email = typeof customer_email === 'string'
+      ? customer_email.trim().toLowerCase()
+      : ''
+    const date = appointment_date.trim()
+    const time = appointment_time.trim()
+    const cleanService = service.trim()
+    const cleanNotes = typeof notes === 'string' ? notes.trim() : ''
+
+    if (!name || !phone || !date || !time || !cleanService) {
       return NextResponse.json(
         { error: 'Please provide all required appointment details.' },
         { status: 400 }
       )
     }
 
-    const { data: appointment, error } = await supabase
+    if (
+      name.length > 120 ||
+      phone.length > 40 ||
+      email.length > 254 ||
+      cleanService.length > 200 ||
+      cleanNotes.length > 2000
+    ) {
+      return NextResponse.json(
+        { error: 'One or more appointment fields exceed the allowed length.' },
+        { status: 400 }
+      )
+    }
+
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return NextResponse.json(
+        { error: 'Please provide a valid customer email address.' },
+        { status: 400 }
+      )
+    }
+
+    if (!isValidDate(date) || !isValidTime(time)) {
+      return NextResponse.json(
+        { error: 'Please provide a valid appointment date and time.' },
+        { status: 400 }
+      )
+    }
+
+    const auth = await authenticate(request)
+
+    if (!auth) {
+      return NextResponse.json(
+        { error: 'Authentication failed. Please sign in.' },
+        { status: 401 }
+      )
+    }
+
+    const { data: appointment, error } = await auth.supabase
       .from('appointments')
       .insert({
-        user_id: authData.user.id,
-        customer_name: customer_name.trim(),
-        customer_email: customer_email?.trim() || null,
-        customer_phone: customer_phone.trim(),
-        appointment_date,
-        appointment_time,
-        service: service.trim(),
-        notes: notes?.trim() || null,
+        user_id: auth.user.id,
+        customer_name: name,
+        customer_email: email || null,
+        customer_phone: phone,
+        appointment_date: date,
+        appointment_time: time,
+        service: cleanService,
+        notes: cleanNotes || null,
       })
       .select('*')
       .single()
 
     if (error) {
-      throw error
+      console.error('APPOINTMENT INSERT ERROR:', error.message)
+
+      return NextResponse.json(
+        { error: 'Unable to create appointment. Please try again.' },
+        { status: 500 }
+      )
     }
 
     return NextResponse.json(
@@ -150,11 +233,7 @@ export async function POST(request: Request) {
     console.error('APPOINTMENTS POST ERROR:', error)
 
     return NextResponse.json(
-      {
-        error: error instanceof Error
-          ? error.message
-          : 'Unable to create appointment.',
-      },
+      { error: 'Unable to create appointment. Please try again.' },
       { status: 500 }
     )
   }

@@ -18,6 +18,10 @@ function getSupabaseClient(token: string) {
   })
 }
 
+function isValidUuid(value: string) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+}
+
 async function authenticate(request: Request) {
   const authorization = request.headers.get('authorization')
 
@@ -28,7 +32,15 @@ async function authenticate(request: Request) {
     } as const
   }
 
-  const token = authorization.slice(7)
+  const token = authorization.slice(7).trim()
+
+  if (!token) {
+    return {
+      error: 'Please sign in.',
+      status: 401,
+    } as const
+  }
+
   const supabase = getSupabaseClient(token)
 
   const { data, error } = await supabase.auth.getUser(token)
@@ -135,8 +147,31 @@ export async function PATCH(request: Request) {
       )
     }
 
-    const body = await request.json()
-    const { id, status } = body
+    let body: unknown
+
+    try {
+      body = await request.json()
+    } catch {
+      return NextResponse.json(
+        { error: 'Invalid request body.' },
+        { status: 400 }
+      )
+    }
+
+    if (
+      typeof body !== 'object' ||
+      body === null ||
+      Array.isArray(body)
+    ) {
+      return NextResponse.json(
+        { error: 'Invalid request body.' },
+        { status: 400 }
+      )
+    }
+
+    const input = body as Record<string, unknown>
+    const id = input.id
+    const status = input.status
 
     const allowedStatuses = [
       'Pending',
@@ -146,7 +181,8 @@ export async function PATCH(request: Request) {
 
     if (
       typeof id !== 'string' ||
-      !id.trim() ||
+      !isValidUuid(id) ||
+      typeof status !== 'string' ||
       !allowedStatuses.includes(status)
     ) {
       return NextResponse.json(

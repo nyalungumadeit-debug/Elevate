@@ -32,7 +32,15 @@ export async function PATCH(
       )
     }
 
-    const token = authorization.slice(7)
+    const token = authorization.slice(7).trim()
+
+    if (!token) {
+      return NextResponse.json(
+        { error: 'Please sign in.' },
+        { status: 401 }
+      )
+    }
+
     const supabase = getSupabaseClient(token)
 
     const { data: authData, error: authError } =
@@ -46,7 +54,41 @@ export async function PATCH(
     }
 
     const { id } = await context.params
-    const body = await request.json()
+
+    const uuidPattern =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+    if (!uuidPattern.test(id)) {
+      return NextResponse.json(
+        { error: 'Invalid appointment ID.' },
+        { status: 400 }
+      )
+    }
+
+    let body: unknown
+
+    try {
+      body = await request.json()
+    } catch {
+      return NextResponse.json(
+        { error: 'Invalid request body.' },
+        { status: 400 }
+      )
+    }
+
+    if (
+      typeof body !== 'object' ||
+      body === null ||
+      Array.isArray(body)
+    ) {
+      return NextResponse.json(
+        { error: 'Invalid request body.' },
+        { status: 400 }
+      )
+    }
+
+    const status = (body as Record<string, unknown>).status
+
     const allowedStatuses = [
       'Scheduled',
       'Confirmed',
@@ -55,8 +97,8 @@ export async function PATCH(
     ]
 
     if (
-      typeof body.status !== 'string' ||
-      !allowedStatuses.includes(body.status)
+      typeof status !== 'string' ||
+      !allowedStatuses.includes(status)
     ) {
       return NextResponse.json(
         { error: 'Invalid appointment status.' },
@@ -66,14 +108,19 @@ export async function PATCH(
 
     const { data: appointment, error } = await supabase
       .from('appointments')
-      .update({ status: body.status })
+      .update({ status })
       .eq('id', id)
       .eq('user_id', authData.user.id)
       .select('*')
       .single()
 
     if (error) {
-      throw error
+      console.error('APPOINTMENT UPDATE DATABASE ERROR:', error)
+
+      return NextResponse.json(
+        { error: 'Unable to update appointment. Please try again.' },
+        { status: 500 }
+      )
     }
 
     return NextResponse.json({
@@ -84,11 +131,7 @@ export async function PATCH(
     console.error('APPOINTMENTS PATCH ERROR:', error)
 
     return NextResponse.json(
-      {
-        error: error instanceof Error
-          ? error.message
-          : 'Unable to update appointment status.',
-      },
+      { error: 'Unable to update appointment status.' },
       { status: 500 }
     )
   }

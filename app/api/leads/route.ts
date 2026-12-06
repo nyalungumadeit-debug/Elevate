@@ -24,10 +24,23 @@ async function getAuthenticatedUser(request: Request) {
   const authorization = request.headers.get('authorization')
 
   if (!authorization?.startsWith('Bearer ')) {
-    return { user: null, error: 'Please sign in.', supabase: null }
+    return {
+      user: null,
+      error: 'Please sign in.',
+      supabase: null,
+    }
   }
 
-  const token = authorization.slice(7)
+  const token = authorization.slice(7).trim()
+
+  if (!token) {
+    return {
+      user: null,
+      error: 'Please sign in.',
+      supabase: null,
+    }
+  }
+
   const supabase = getSupabaseClient(token)
 
   const { data, error } = await supabase.auth.getUser(token)
@@ -37,7 +50,7 @@ async function getAuthenticatedUser(request: Request) {
 
     return {
       user: null,
-      error: error?.message || 'Authentication failed.',
+      error: 'Authentication failed. Please sign in again.',
       supabase: null,
     }
   }
@@ -55,7 +68,7 @@ export async function GET(request: Request) {
 
     if (auth.error || !auth.user || !auth.supabase) {
       return NextResponse.json(
-        { error: auth.error },
+        { error: auth.error || 'Authentication required.' },
         { status: 401 }
       )
     }
@@ -73,7 +86,7 @@ export async function GET(request: Request) {
       console.error('LEAD FETCH ERROR:', error.message)
 
       return NextResponse.json(
-        { error: error.message },
+        { error: 'Unable to retrieve leads.' },
         { status: 500 }
       )
     }
@@ -86,11 +99,7 @@ export async function GET(request: Request) {
     console.error('LEAD GET ERROR:', error)
 
     return NextResponse.json(
-      {
-        error: error instanceof Error
-          ? error.message
-          : 'Unable to retrieve leads.',
-      },
+      { error: 'Unable to retrieve leads.' },
       { status: 500 }
     )
   }
@@ -100,6 +109,7 @@ async function processLeadInBackground(
   supabase: ReturnType<typeof getSupabaseClient>,
   lead: {
     id: string
+    user_id: string
     name: string
     email: string
     phone: string
@@ -139,6 +149,7 @@ async function processLeadInBackground(
       .from('leads')
       .update({ ai_response: aiResponse })
       .eq('id', lead.id)
+      .eq('user_id', lead.user_id)
 
     if (updateError) {
       throw new Error(
@@ -254,17 +265,72 @@ NexaFlow AI`,
 
 export async function POST(request: Request) {
   try {
-    const body = await request.json()
-    const { name, email, phone, enquiry } = body
+    let body: unknown
+
+    try {
+      body = await request.json()
+    } catch {
+      return NextResponse.json(
+        { error: 'Invalid request body.' },
+        { status: 400 }
+      )
+    }
+
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json(
+        { error: 'Invalid lead information.' },
+        { status: 400 }
+      )
+    }
+
+    const { name, email, phone, enquiry } = body as Record<string, unknown>
 
     if (
-      typeof name !== 'string' || !name.trim() ||
-      typeof email !== 'string' || !email.trim() ||
-      typeof phone !== 'string' || !phone.trim() ||
-      typeof enquiry !== 'string' || !enquiry.trim()
+      typeof name !== 'string' ||
+      typeof email !== 'string' ||
+      typeof phone !== 'string' ||
+      typeof enquiry !== 'string'
     ) {
       return NextResponse.json(
         { error: 'All lead fields are required.' },
+        { status: 400 }
+      )
+    }
+
+    const cleanName = name.trim()
+    const cleanEmail = email.trim().toLowerCase()
+    const cleanPhone = phone.trim()
+    const cleanEnquiry = enquiry.trim()
+
+    if (
+      !cleanName ||
+      !cleanEmail ||
+      !cleanPhone ||
+      !cleanEnquiry
+    ) {
+      return NextResponse.json(
+        { error: 'All lead fields are required.' },
+        { status: 400 }
+      )
+    }
+
+    if (
+      cleanName.length > 120 ||
+      cleanEmail.length > 254 ||
+      cleanPhone.length > 40 ||
+      cleanEnquiry.length > 5000
+    ) {
+      return NextResponse.json(
+        { error: 'One or more lead fields exceed the allowed length.' },
+        { status: 400 }
+      )
+    }
+
+    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+    if (!emailPattern.test(cleanEmail)) {
+      return NextResponse.json(
+        { error: 'Please provide a valid email address.' },
         { status: 400 }
       )
     }
@@ -273,20 +339,23 @@ export async function POST(request: Request) {
 
     if (auth.error || !auth.user || !auth.supabase) {
       return NextResponse.json(
-        { error: auth.error },
+        { error: auth.error || 'Authentication required.' },
         { status: 401 }
       )
     }
 
-    const { data: lead, error: insertError } = await auth.supabase
+    const userId = auth.user.id
+    const supabase = auth.supabase
+
+    const { data: lead, error: insertError } = await supabase
       .from('leads')
       .insert([{
-        name: name.trim(),
-        email: email.trim(),
-        phone: phone.trim(),
-        enquiry: enquiry.trim(),
+        name: cleanName,
+        email: cleanEmail,
+        phone: cleanPhone,
+        enquiry: cleanEnquiry,
         ai_response: null,
-        user_id: auth.user.id,
+        user_id: userId,
       }])
       .select(
         'id, name, email, phone, enquiry, status, ai_response, created_at'
@@ -294,20 +363,24 @@ export async function POST(request: Request) {
       .single()
 
     if (insertError) {
-      console.error('SUPABASE INSERT ERROR:', insertError)
+      console.error('SUPABASE INSERT ERROR:', insertError.message)
 
       return NextResponse.json(
-        { error: insertError.message, code: insertError.code },
+        { error: 'Unable to save lead. Please try again.' },
         { status: 500 }
       )
     }
 
-    // Create the follow-up and process the AI response after returning success.
+    const backgroundLead = {
+      ...lead,
+      user_id: userId,
+    }
+
     after(async () => {
-      const followUpTask = auth.supabase!
+      const followUpTask = supabase
         .from('lead_follow_ups')
         .insert([{
-          user_id: auth.user!.id,
+          user_id: userId,
           lead_id: lead.id,
           status: 'Pending',
         }])
@@ -321,7 +394,7 @@ export async function POST(request: Request) {
 
       await Promise.all([
         followUpTask,
-        processLeadInBackground(auth.supabase!, lead),
+        processLeadInBackground(supabase, backgroundLead),
       ])
     })
 
@@ -339,11 +412,7 @@ export async function POST(request: Request) {
     console.error('LEAD API ERROR:', error)
 
     return NextResponse.json(
-      {
-        error: error instanceof Error
-          ? error.message
-          : 'Unable to save lead.',
-      },
+      { error: 'Unable to save lead. Please try again.' },
       { status: 500 }
     )
   }

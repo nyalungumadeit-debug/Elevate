@@ -62,7 +62,7 @@ export async function POST(request: Request) {
       !userId
     ) {
       console.error('WhatsApp or Supabase configuration is incomplete.')
-      return Response.json({ success: true })
+      return new Response('Server configuration error', { status: 500 })
     }
 
     const openai = new OpenAI({
@@ -80,7 +80,20 @@ export async function POST(request: Request) {
 
     for (const entry of data.entry ?? []) {
       for (const change of entry.changes ?? []) {
-        for (const message of change.value?.messages ?? []) {
+        const value = change.value
+
+        // Only process messages sent to our configured WhatsApp number.
+        if (
+          value?.messages?.length &&
+          value.metadata?.phone_number_id !== phoneNumberId
+        ) {
+          console.error('Webhook phone number ID did not match.')
+          return new Response('Unexpected WhatsApp phone number', {
+            status: 403,
+          })
+        }
+
+        for (const message of value?.messages ?? []) {
           const customerNumber = message.from
           const customerMessage = message.text?.body
           const whatsappMessageId = message.id
@@ -100,41 +113,44 @@ export async function POST(request: Request) {
           }
 
           try {
-           // 1. Find or create this customer's conversation.
-const { data: existingConversation, error: lookupError } =
-  await supabase
-    .from('whatsapp_conversations')
-    .select('id, handling_mode')
-    .eq('user_id', userId)
-    .eq('customer_phone', customerNumber)
-    .maybeSingle()
+            // 1. Find or create this customer's conversation.
+            const { data: existingConversation, error: lookupError } =
+              await supabase
+                .from('whatsapp_conversations')
+                .select('id, handling_mode')
+                .eq('user_id', userId)
+                .eq('customer_phone', customerNumber)
+                .maybeSingle()
 
-if (lookupError) {
-  throw new Error(`Conversation lookup error: ${lookupError.message}`)
-}
+            if (lookupError) {
+              throw new Error(
+                `Conversation lookup error: ${lookupError.message}`
+              )
+            }
 
-let conversation = existingConversation
+            let conversation = existingConversation
 
-if (!conversation) {
-  const { data: newConversation, error: createError } =
-    await supabase
-      .from('whatsapp_conversations')
-      .insert({
-        user_id: userId,
-        customer_phone: customerNumber,
-        updated_at: new Date().toISOString(),
-      })
-      .select('id, handling_mode')
-      .single()
+            if (!conversation) {
+              const { data: newConversation, error: createError } =
+                await supabase
+                  .from('whatsapp_conversations')
+                  .insert({
+                    user_id: userId,
+                    customer_phone: customerNumber,
+                    updated_at: new Date().toISOString(),
+                  })
+                  .select('id, handling_mode')
+                  .single()
 
-  if (createError || !newConversation) {
-    throw new Error(
-      `Conversation creation error: ${createError?.message}`
-    )
-  }
+              if (createError || !newConversation) {
+                throw new Error(
+                  `Conversation creation error: ${createError?.message}`
+                )
+              }
 
-  conversation = newConversation
-}
+              conversation = newConversation
+            }
+
             // 2. Save the incoming customer message.
             const { error: incomingError } = await supabase
               .from('whatsapp_messages')
@@ -156,19 +172,22 @@ if (!conversation) {
                 `Incoming message save failed: ${incomingError.message}`
               )
             }
-// Update the conversation activity timestamp.
+
+            // Update conversation activity.
             await supabase
               .from('whatsapp_conversations')
               .update({
                 updated_at: new Date().toISOString(),
               })
               .eq('id', conversation.id)
+              .eq('user_id', userId)
 
             // Pause AI replies when a human is handling the conversation.
             if (conversation.handling_mode === 'human') {
               console.log('AI PAUSED: HUMAN HANDLING THIS CONVERSATION.')
               continue
             }
+
             // 3. Retrieve the customer's last 20 messages.
             const { data: history, error: historyError } = await supabase
               .from('whatsapp_messages')
@@ -207,7 +226,30 @@ if (!conversation) {
 
             console.log('WHATSAPP AI RESPONSE GENERATED.')
 
-            // 5. Send the AI response to the customer.
+            // 5. Recheck human handover immediately before sending.
+            const { data: latestConversation, error: latestError } =
+              await supabase
+                .from('whatsapp_conversations')
+                .select('handling_mode')
+                .eq('id', conversation.id)
+                .eq('user_id', userId)
+                .maybeSingle()
+
+            if (latestError) {
+              throw new Error(
+                `Handover check failed: ${latestError.message}`
+              )
+            }
+
+            if (
+              !latestConversation ||
+              latestConversation.handling_mode === 'human'
+            ) {
+              console.log('AI REPLY CANCELLED: HUMAN HANDOVER DETECTED.')
+              continue
+            }
+
+            // 6. Send the AI response to the customer.
             const whatsappResult = await fetch(
               `https://graph.facebook.com/v26.0/${phoneNumberId}/messages`,
               {
@@ -247,7 +289,7 @@ if (!conversation) {
               )
             }
 
-            // 6. Save the successful AI reply.
+            // 7. Save the successful AI reply.
             const outgoingMessageId =
               whatsappData.messages?.[0]?.id
 
@@ -273,6 +315,7 @@ if (!conversation) {
                 updated_at: new Date().toISOString(),
               })
               .eq('id', conversation.id)
+              .eq('user_id', userId)
 
             console.log('WHATSAPP AI REPLY SENT:', outgoingMessageId)
             console.log('WHATSAPP CONVERSATION MEMORY SAVED.')
@@ -281,6 +324,8 @@ if (!conversation) {
               'WHATSAPP AI REPLY ERROR:',
               error instanceof Error ? error.message : error
             )
+
+            throw error
           }
         }
       }

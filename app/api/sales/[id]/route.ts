@@ -2,11 +2,11 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 
 function getSupabaseClient(token: string) {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim()
+  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim()
 
   if (!supabaseUrl || !supabaseAnonKey) {
-    throw new Error('Supabase environment variables are missing.')
+    throw new Error('Supabase configuration is missing.')
   }
 
   return createClient(supabaseUrl, supabaseAnonKey, {
@@ -16,6 +16,10 @@ function getSupabaseClient(token: string) {
       },
     },
   })
+}
+
+function isValidUuid(value: string) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
 }
 
 export async function PATCH(
@@ -32,7 +36,15 @@ export async function PATCH(
       )
     }
 
-    const token = authorization.slice(7)
+    const token = authorization.slice(7).trim()
+
+    if (!token) {
+      return NextResponse.json(
+        { error: 'Authentication required.' },
+        { status: 401 }
+      )
+    }
+
     const supabase = getSupabaseClient(token)
 
     const {
@@ -48,16 +60,85 @@ export async function PATCH(
     }
 
     const { id } = await context.params
-    const body = await request.json()
 
-    const paymentAmount = Number(body.payment_amount)
+    if (!isValidUuid(id)) {
+      return NextResponse.json(
+        { error: 'Invalid sale ID.' },
+        { status: 400 }
+      )
+    }
+
+    let body: unknown
+
+    try {
+      body = await request.json()
+    } catch {
+      return NextResponse.json(
+        { error: 'Invalid request body.' },
+        { status: 400 }
+      )
+    }
+
+    if (
+      typeof body !== 'object' ||
+      body === null ||
+      Array.isArray(body)
+    ) {
+      return NextResponse.json(
+        { error: 'Invalid request body.' },
+        { status: 400 }
+      )
+    }
+
+    const input = body as Record<string, unknown>
+    const rawPaymentAmount = input.payment_amount
+
+    if (
+      (typeof rawPaymentAmount !== 'number' &&
+        typeof rawPaymentAmount !== 'string') ||
+      (typeof rawPaymentAmount === 'string' &&
+        !/^\d+(\.\d{1,2})?$/.test(rawPaymentAmount.trim()))
+    ) {
+      return NextResponse.json(
+        { error: 'Enter a valid payment amount with no more than two decimal places.' },
+        { status: 400 }
+      )
+    }
+
+    const paymentAmount = Number(rawPaymentAmount)
 
     if (
       !Number.isFinite(paymentAmount) ||
-      paymentAmount <= 0
+      paymentAmount <= 0 ||
+      Math.abs(paymentAmount * 100 - Math.round(paymentAmount * 100)) > 0.000001
     ) {
       return NextResponse.json(
-        { error: 'Enter a valid payment amount greater than zero.' },
+        { error: 'Enter a valid payment amount with no more than two decimal places.' },
+        { status: 400 }
+      )
+    }
+
+    const paymentMethod = input.payment_method
+
+    if (
+      paymentMethod !== undefined &&
+      paymentMethod !== null &&
+      typeof paymentMethod !== 'string'
+    ) {
+      return NextResponse.json(
+        { error: 'Invalid payment method.' },
+        { status: 400 }
+      )
+    }
+
+    const normalizedMethod =
+      typeof paymentMethod === 'string'
+        ? paymentMethod.trim()
+        : ''
+
+    if (normalizedMethod.length > 60) {
+      return NextResponse.json(
+        { error: 'Payment method is too long.' },
         { status: 400 }
       )
     }
@@ -78,7 +159,25 @@ export async function PATCH(
 
     const totalAmount = Number(sale.total_amount)
     const currentPaid = Number(sale.amount_paid)
-    const newPaid = currentPaid + paymentAmount
+
+    if (
+      !Number.isFinite(totalAmount) ||
+      !Number.isFinite(currentPaid) ||
+      totalAmount < 0 ||
+      currentPaid < 0 ||
+      currentPaid > totalAmount
+    ) {
+      console.error('Invalid existing sale payment values.')
+
+      return NextResponse.json(
+        { error: 'Unable to verify the current sale balance.' },
+        { status: 500 }
+      )
+    }
+
+    const newPaid = Number(
+      (currentPaid + paymentAmount).toFixed(2)
+    )
 
     if (newPaid > totalAmount) {
       return NextResponse.json(
@@ -98,23 +197,36 @@ export async function PATCH(
           ? 'Partially Paid'
           : 'Unpaid'
 
+    // Only update if the balance has not changed since it was read.
     const { data: updatedSale, error: updateError } = await supabase
       .from('sales')
       .update({
         amount_paid: newPaid,
         payment_status: paymentStatus,
-        payment_method: body.payment_method || null,
+        payment_method: normalizedMethod || null,
         updated_at: new Date().toISOString(),
       })
       .eq('id', id)
       .eq('user_id', user.id)
+      .eq('amount_paid', sale.amount_paid)
       .select()
-      .single()
+      .maybeSingle()
 
-    if (updateError || !updatedSale) {
+    if (updateError) {
+      console.error('Payment update error:', updateError)
+
       return NextResponse.json(
-        { error: updateError?.message || 'Unable to record payment.' },
+        { error: 'Unable to record payment. Please try again.' },
         { status: 500 }
+      )
+    }
+
+    if (!updatedSale) {
+      return NextResponse.json(
+        {
+          error: 'This sale was updated by another request. Please refresh and try recording the payment again.',
+        },
+        { status: 409 }
       )
     }
 

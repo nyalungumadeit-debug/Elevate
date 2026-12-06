@@ -1,10 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 
+function isValidUuid(value: string) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+}
+
 export async function POST(request: NextRequest) {
   try {
     const authHeader = request.headers.get('authorization')
-    const token = authHeader?.replace('Bearer ', '')
+
+    if (!authHeader?.startsWith('Bearer ')) {
+      return NextResponse.json(
+        { error: 'Authentication required.' },
+        { status: 401 }
+      )
+    }
+
+    const token = authHeader.slice(7).trim()
 
     if (!token) {
       return NextResponse.json(
@@ -13,9 +25,18 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
-    const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-    const supabaseSecretKey = process.env.SUPABASE_SECRET_KEY!
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim()
+    const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim()
+    const supabaseSecretKey = process.env.SUPABASE_SECRET_KEY?.trim()
+
+    if (!supabaseUrl || !supabaseAnonKey || !supabaseSecretKey) {
+      console.error('Supabase server configuration is missing.')
+
+      return NextResponse.json(
+        { error: 'Server configuration is unavailable.' },
+        { status: 500 }
+      )
+    }
 
     const authClient = createClient(supabaseUrl, supabaseAnonKey)
 
@@ -29,20 +50,53 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const { conversationId, message } = await request.json()
+    let body: unknown
 
-    if (
-      typeof conversationId !== 'string' ||
-      typeof message !== 'string' ||
-      !message.trim()
-    ) {
+    try {
+      body = await request.json()
+    } catch {
       return NextResponse.json(
-        { error: 'Conversation and message are required.' },
+        { error: 'Invalid request body.' },
         { status: 400 }
       )
     }
 
-    const admin = createClient(supabaseUrl, supabaseSecretKey)
+    if (
+      typeof body !== 'object' ||
+      body === null ||
+      Array.isArray(body)
+    ) {
+      return NextResponse.json(
+        { error: 'Invalid request body.' },
+        { status: 400 }
+      )
+    }
+
+    const input = body as Record<string, unknown>
+    const conversationId = input.conversationId
+    const message = input.message
+
+    if (
+      typeof conversationId !== 'string' ||
+      !isValidUuid(conversationId) ||
+      typeof message !== 'string' ||
+      !message.trim() ||
+      message.trim().length > 4096
+    ) {
+      return NextResponse.json(
+        { error: 'Please provide a valid conversation and message. Messages cannot exceed 4096 characters.' },
+        { status: 400 }
+      )
+    }
+
+    const cleanMessage = message.trim()
+
+    const admin = createClient(supabaseUrl, supabaseSecretKey, {
+      auth: {
+        autoRefreshToken: false,
+        persistSession: false,
+      },
+    })
 
     const { data: conversation, error: conversationError } =
       await admin
@@ -50,9 +104,18 @@ export async function POST(request: NextRequest) {
         .select('id, customer_phone')
         .eq('id', conversationId)
         .eq('user_id', authData.user.id)
-        .single()
+        .maybeSingle()
 
-    if (conversationError || !conversation) {
+    if (conversationError) {
+      console.error('Conversation lookup error:', conversationError)
+
+      return NextResponse.json(
+        { error: 'Unable to verify the conversation.' },
+        { status: 500 }
+      )
+    }
+
+    if (!conversation) {
       return NextResponse.json(
         { error: 'Conversation not found.' },
         { status: 404 }
@@ -69,7 +132,7 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // Send the WhatsApp message first.
+    // Send the WhatsApp message through Meta.
     const whatsappResponse = await fetch(
       `https://graph.facebook.com/v26.0/${phoneNumberId}/messages`,
       {
@@ -84,7 +147,7 @@ export async function POST(request: NextRequest) {
           to: conversation.customer_phone,
           type: 'text',
           text: {
-            body: message.trim(),
+            body: cleanMessage,
           },
         }),
       }
@@ -93,49 +156,46 @@ export async function POST(request: NextRequest) {
     const whatsappResult = await whatsappResponse.json()
 
     if (!whatsappResponse.ok) {
-      console.error('Full Meta WhatsApp error:', whatsappResult)
+      console.error('Meta WhatsApp send error:', whatsappResult)
 
       return NextResponse.json(
-        {
-          error: whatsappResult.error?.message,
-          code: whatsappResult.error?.code,
-          type: whatsappResult.error?.type,
-          subcode: whatsappResult.error?.error_subcode,
-          details: whatsappResult.error?.error_data,
-          fbtrace_id: whatsappResult.error?.fbtrace_id,
-        },
+        { error: 'WhatsApp could not send the message. Please try again.' },
         { status: 400 }
       )
     }
 
-    // Automatically hand the conversation over to a human.
-    const { error: handoverError } = await admin
-      .from('whatsapp_conversations')
-      .update({
-        handling_mode: 'human',
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', conversation.id)
+    // Hand the conversation over to a human.
+    // Both conversation ID and owner ID are checked.
+    const { data: updatedConversation, error: handoverError } =
+      await admin
+        .from('whatsapp_conversations')
+        .update({
+          handling_mode: 'human',
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', conversation.id)
+        .eq('user_id', authData.user.id)
+        .select('id')
+        .maybeSingle()
 
-    if (handoverError) {
+    if (handoverError || !updatedConversation) {
       console.error('AI handover update error:', handoverError)
 
       return NextResponse.json(
         {
-          error:
-            'Message sent, but AI handover could not be activated.',
+          error: 'Message sent, but AI handover could not be activated. Please check the conversation.',
         },
         { status: 500 }
       )
     }
 
-    // Save the successful manual reply.
+    // Save the successfully sent manual reply.
     const { error: saveError } = await admin
       .from('whatsapp_messages')
       .insert({
         conversation_id: conversation.id,
         direction: 'outgoing',
-        message_text: message.trim(),
+        message_text: cleanMessage,
         whatsapp_message_id: whatsappResult.messages?.[0]?.id ?? null,
       })
 
@@ -144,15 +204,13 @@ export async function POST(request: NextRequest) {
 
       return NextResponse.json(
         {
-          error:
-            'Message sent and AI paused, but saving the message failed. Refresh the conversation.',
+          error: 'Message sent and AI paused, but saving the message failed. Refresh the conversation.',
         },
         { status: 500 }
       )
     }
 
-    // Check Meta's sender details after sending.
-    // A diagnostic failure must never block a successful send.
+    // Sender diagnostics must never block a successful message.
     let senderDetails = null
     let senderDiagnosticError = null
 
@@ -174,6 +232,7 @@ export async function POST(request: NextRequest) {
       } else {
         senderDiagnosticError =
           senderDetailsResult.error?.message ?? 'Sender lookup failed.'
+
         console.error('Meta sender details error:', senderDetailsResult)
       }
     } catch (diagnosticError) {
@@ -190,7 +249,7 @@ export async function POST(request: NextRequest) {
       senderPhoneNumberId: phoneNumberId,
       senderDetails,
       senderDiagnosticError,
-      metaResponse: whatsappResult,
+      metaMessageId: whatsappResult.messages?.[0]?.id ?? null,
     })
   } catch (error) {
     console.error('WhatsApp send error:', error)

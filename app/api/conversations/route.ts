@@ -5,6 +5,10 @@ type AuthResult =
   | { user: User; error: null }
   | { user: null; error: string }
 
+function isValidUuid(value: string) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+}
+
 function getAuthClient(token: string) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim()
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim()
@@ -29,14 +33,19 @@ async function getAuthenticatedUser(
     return { user: null, error: 'Please sign in.' }
   }
 
-  const token = authorization.slice(7)
+  const token = authorization.slice(7).trim()
+
+  if (!token) {
+    return { user: null, error: 'Please sign in.' }
+  }
+
   const supabase = getAuthClient(token)
   const { data, error } = await supabase.auth.getUser(token)
 
   if (error || !data.user) {
     return {
       user: null,
-      error: error?.message || 'Authentication failed.',
+      error: 'Authentication failed.',
     }
   }
 
@@ -74,7 +83,14 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url)
     const conversationId = searchParams.get('conversationId')
 
-    if (conversationId) {
+    if (conversationId !== null) {
+      if (!isValidUuid(conversationId)) {
+        return NextResponse.json(
+          { error: 'Invalid conversation ID.' },
+          { status: 400 }
+        )
+      }
+
       const { data: conversation, error: conversationError } =
         await admin
           .from('whatsapp_conversations')
@@ -84,8 +100,10 @@ export async function GET(request: Request) {
           .maybeSingle()
 
       if (conversationError) {
+        console.error('CONVERSATION LOOKUP ERROR:', conversationError)
+
         return NextResponse.json(
-          { error: conversationError.message },
+          { error: 'Unable to retrieve conversation.' },
           { status: 500 }
         )
       }
@@ -104,8 +122,10 @@ export async function GET(request: Request) {
         .order('created_at', { ascending: true })
 
       if (messagesError) {
+        console.error('CONVERSATION MESSAGES ERROR:', messagesError)
+
         return NextResponse.json(
-          { error: messagesError.message },
+          { error: 'Unable to retrieve conversation messages.' },
           { status: 500 }
         )
       }
@@ -124,8 +144,9 @@ export async function GET(request: Request) {
 
     if (conversationsError) {
       console.error('CONVERSATIONS QUERY ERROR:', conversationsError)
+
       return NextResponse.json(
-        { error: conversationsError.message },
+        { error: 'Unable to retrieve conversations.' },
         { status: 500 }
       )
     }
@@ -144,8 +165,10 @@ export async function GET(request: Request) {
       .limit(500)
 
     if (messagesError) {
+      console.error('CONVERSATION MESSAGES ERROR:', messagesError)
+
       return NextResponse.json(
-        { error: messagesError.message },
+        { error: 'Unable to retrieve conversation messages.' },
         { status: 500 }
       )
     }
@@ -191,11 +214,37 @@ export async function POST(request: Request) {
       )
     }
 
-    const body = await request.json()
-    const conversationId = body?.conversationId
-    const action = body?.action
+    let body: unknown
 
-    if (!conversationId || action !== 'resume_ai') {
+    try {
+      body = await request.json()
+    } catch {
+      return NextResponse.json(
+        { error: 'Invalid request body.' },
+        { status: 400 }
+      )
+    }
+
+    if (
+      typeof body !== 'object' ||
+      body === null ||
+      Array.isArray(body)
+    ) {
+      return NextResponse.json(
+        { error: 'Invalid request body.' },
+        { status: 400 }
+      )
+    }
+
+    const input = body as Record<string, unknown>
+    const conversationId = input.conversationId
+    const action = input.action
+
+    if (
+      typeof conversationId !== 'string' ||
+      !isValidUuid(conversationId) ||
+      action !== 'resume_ai'
+    ) {
       return NextResponse.json(
         { error: 'Invalid conversation action.' },
         { status: 400 }
@@ -216,8 +265,10 @@ export async function POST(request: Request) {
       .maybeSingle()
 
     if (error) {
+      console.error('RESUME AI DATABASE ERROR:', error)
+
       return NextResponse.json(
-        { error: error.message },
+        { error: 'Unable to resume AI handling.' },
         { status: 500 }
       )
     }
