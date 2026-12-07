@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import type { FormEvent, CSSProperties } from 'react'
 import Link from 'next/link'
 import { supabase } from '../supabase'
+import { useBusiness } from '../components/BusinessContextProvider'
 
 type Lead = {
   id: string
@@ -26,6 +27,11 @@ const leadStatuses = [
 ]
 
 export default function LeadsPage() {
+  const {
+    selectedBusinessId,
+    loading: businessLoading,
+  } = useBusiness()
+
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [phone, setPhone] = useState('')
@@ -41,18 +47,32 @@ export default function LeadsPage() {
     let active = true
 
     async function loadLeads() {
+      if (businessLoading) return
+
+      if (!selectedBusinessId) {
+        setLeads([])
+        setError('No business selected. Please select a business first.')
+        return
+      }
+
+      setError('')
+      setLeads([])
+
       try {
         const { data, error: sessionError } =
           await supabase.auth.getSession()
 
         if (sessionError || !data.session) {
-          if (active) setError('Please sign in to view your leads.')
+          if (active) {
+            setError('Please sign in to view your leads.')
+          }
           return
         }
 
         const response = await fetch('/api/leads', {
           headers: {
             Authorization: `Bearer ${data.session.access_token}`,
+            'x-business-id': selectedBusinessId,
           },
           cache: 'no-store',
         })
@@ -63,7 +83,9 @@ export default function LeadsPage() {
           throw new Error(result.error || 'Unable to load leads.')
         }
 
-        if (active) setLeads(result.leads ?? [])
+        if (active) {
+          setLeads(result.leads ?? [])
+        }
       } catch (err) {
         if (active) {
           setError(
@@ -78,20 +100,26 @@ export default function LeadsPage() {
     return () => {
       active = false
     }
-  }, [])
+  }, [selectedBusinessId, businessLoading])
 
-  async function refreshLead(leadId: string, accessToken: string) {
+  async function refreshLead(
+    leadId: string,
+    accessToken: string,
+    businessId: string
+  ) {
     try {
       const response = await fetch('/api/leads', {
         headers: {
           Authorization: `Bearer ${accessToken}`,
+          'x-business-id': businessId,
         },
         cache: 'no-store',
       })
 
-      if (!response.ok) return
+      if (!response.ok) return false
 
       const result = await response.json()
+
       const updatedLead = (result.leads ?? []).find(
         (lead: Lead) => lead.id === leadId
       )
@@ -114,14 +142,19 @@ export default function LeadsPage() {
 
   async function checkForAIResponse(
     leadId: string,
-    accessToken: string
+    accessToken: string,
+    businessId: string
   ) {
     const maxAttempts = 12
 
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       await new Promise((resolve) => setTimeout(resolve, 5000))
 
-      const completed = await refreshLead(leadId, accessToken)
+      const completed = await refreshLead(
+        leadId,
+        accessToken,
+        businessId
+      )
 
       if (completed) {
         setMessage('AI response generated successfully.')
@@ -134,6 +167,12 @@ export default function LeadsPage() {
     event.preventDefault()
     setMessage('')
     setError('')
+
+    if (businessLoading || !selectedBusinessId) {
+      setError('Please wait for a business to be selected before saving.')
+      return
+    }
+
     setLoading(true)
 
     try {
@@ -144,11 +183,14 @@ export default function LeadsPage() {
         throw new Error('Please sign in before saving a lead.')
       }
 
+      const businessId = selectedBusinessId
+
       const response = await fetch('/api/leads', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${data.session.access_token}`,
+          'x-business-id': businessId,
         },
         body: JSON.stringify({ name, email, phone, enquiry }),
       })
@@ -159,14 +201,23 @@ export default function LeadsPage() {
         throw new Error(result.error || 'Unable to save the lead.')
       }
 
-      setLeads((currentLeads) => [result.lead, ...currentLeads])
+      setLeads((currentLeads) => [
+        result.lead,
+        ...currentLeads.filter((lead) => lead.id !== result.lead.id),
+      ])
+
       setName('')
       setEmail('')
       setPhone('')
       setEnquiry('')
+
       setMessage('Lead saved successfully. AI response is being generated.')
 
-      void checkForAIResponse(result.lead.id, data.session.access_token)
+      void checkForAIResponse(
+        result.lead.id,
+        data.session.access_token,
+        businessId
+      )
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Something went wrong.'
@@ -182,6 +233,12 @@ export default function LeadsPage() {
   ) {
     setStatusError('')
     setMessage('')
+
+    if (businessLoading || !selectedBusinessId) {
+      setStatusError('Please select a business before updating a lead.')
+      return
+    }
+
     setUpdatingLeadId(leadId)
 
     try {
@@ -197,6 +254,7 @@ export default function LeadsPage() {
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${data.session.access_token}`,
+          'x-business-id': selectedBusinessId,
         },
         body: JSON.stringify({ status: newStatus }),
       })
@@ -242,6 +300,10 @@ export default function LeadsPage() {
             </p>
           </div>
         </header>
+
+        {businessLoading && (
+          <p style={styles.emptyText}>Loading your businesses...</p>
+        )}
 
         <div style={styles.stats}>
           <div style={styles.statCard}>
@@ -320,7 +382,7 @@ export default function LeadsPage() {
 
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || businessLoading || !selectedBusinessId}
               style={styles.submitButton}
             >
               {loading ? 'Saving Lead...' : 'Save Lead'}
@@ -335,7 +397,9 @@ export default function LeadsPage() {
 
           {leads.length === 0 ? (
             <p style={styles.emptyText}>
-              No leads found for this account yet.
+              {businessLoading
+                ? 'Loading leads...'
+                : 'No leads found for this business yet.'}
             </p>
           ) : (
             <>
@@ -360,7 +424,7 @@ export default function LeadsPage() {
                         <td style={styles.td}>{lead.phone}</td>
                         <td style={styles.td}>{lead.enquiry}</td>
                         <td style={styles.aiResponse}>
-                          {lead.ai_response || 'Generating AI response...'}
+                          {lead.ai_response?.trim() || 'Generating AI response...'}
                         </td>
                         <td style={styles.td}>
                           <select
@@ -377,6 +441,7 @@ export default function LeadsPage() {
                               </option>
                             ))}
                           </select>
+
                           {updatingLeadId === lead.id && (
                             <p style={styles.updatingText}>Saving...</p>
                           )}
@@ -392,12 +457,20 @@ export default function LeadsPage() {
                   <article key={lead.id} className="lead-mobile-card">
                     <div className="lead-mobile-heading">
                       <h3>{lead.name}</h3>
-                      <span className="lead-mobile-status">{lead.status}</span>
+                      <span className="lead-mobile-status">
+                        {lead.status}
+                      </span>
                     </div>
 
                     <div className="lead-mobile-details">
-                      <p><strong>Email</strong><span>{lead.email}</span></p>
-                      <p><strong>Phone</strong><span>{lead.phone}</span></p>
+                      <p>
+                        <strong>Email</strong>
+                        <span>{lead.email}</span>
+                      </p>
+                      <p>
+                        <strong>Phone</strong>
+                        <span>{lead.phone}</span>
+                      </p>
                     </div>
 
                     <div className="lead-mobile-section">
@@ -407,13 +480,16 @@ export default function LeadsPage() {
 
                     <div className="lead-mobile-section">
                       <strong>AI Response</strong>
-                      <p>{lead.ai_response || 'Generating AI response...'}</p>
+                      <p>
+                        {lead.ai_response || 'Generating AI response...'}
+                      </p>
                     </div>
 
                     <div className="lead-mobile-edit">
                       <label htmlFor={`mobile-status-${lead.id}`}>
                         Update status
                       </label>
+
                       <select
                         id={`mobile-status-${lead.id}`}
                         style={styles.statusSelect}
@@ -429,6 +505,7 @@ export default function LeadsPage() {
                           </option>
                         ))}
                       </select>
+
                       {updatingLeadId === lead.id && (
                         <span className="lead-saving">Saving...</span>
                       )}
