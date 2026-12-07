@@ -269,13 +269,9 @@ export async function POST(request: Request) {
       )
     }
 
-    if (input.isDuplicate === true) {
-      return NextResponse.json({
-        success: true,
-        duplicate: true,
-        message: 'This customer enquiry was identified as a duplicate and was not imported.',
-      })
-    }
+    // Returning customers are allowed to submit new enquiries.
+    // The unique Google Form response ID prevents the same submission
+    // from being imported more than once.
 
     const category = categoriseEnquiry(`${subject} ${enquiry}`)
 
