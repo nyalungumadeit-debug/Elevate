@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { createHash, timingSafeEqual } from 'crypto'
 import { createClient } from '@supabase/supabase-js'
 import OpenAI from 'openai'
 
@@ -18,6 +19,28 @@ function getAdminClient() {
       persistSession: false,
     },
   })
+}
+
+function isValidUuid(value: string) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+}
+
+function hashSecret(secret: string) {
+  return createHash('sha256').update(secret, 'utf8').digest()
+}
+
+function verifySecret(suppliedSecret: string, storedHash: string) {
+  if (!/^[a-f0-9]{64}$/i.test(storedHash)) {
+    return false
+  }
+
+  const suppliedHash = hashSecret(suppliedSecret)
+  const expectedHash = Buffer.from(storedHash, 'hex')
+
+  return (
+    suppliedHash.length === expectedHash.length &&
+    timingSafeEqual(suppliedHash, expectedHash)
+  )
 }
 
 function categoriseEnquiry(text: string) {
@@ -110,43 +133,122 @@ Enquiry: ${lead.enquiry}`,
 
 export async function POST(request: Request) {
   try {
-const secret = process.env.GOOGLE_FORMS_WEBHOOK_SECRET?.trim()
-const authorization = request.headers.get('authorization')
-const suppliedSecret = authorization?.startsWith('Bearer ')
-  ? authorization.slice(7).trim()
-  : null
-
-console.error('GOOGLE FORMS AUTH DIAGNOSTIC:', {
-  serverSecretConfigured: Boolean(secret),
-  requestSecretProvided: Boolean(suppliedSecret),
-  secretsMatch: Boolean(secret && suppliedSecret && suppliedSecret === secret),
-})
-
-if (!secret || !suppliedSecret || suppliedSecret !== secret) {
-  return NextResponse.json({
-    error: 'Unauthorised request.',
-    serverSecretConfigured: Boolean(secret),
-    requestSecretProvided: Boolean(suppliedSecret),
-    secretsMatch: Boolean(secret && suppliedSecret && suppliedSecret === secret),
-  }, { status: 401 })
-}
-
-    const body = await request.json()
-
-    const name = typeof body.name === 'string' ? body.name.trim() : ''
-    const email = typeof body.email === 'string' ? body.email.trim() : ''
-    const phone = typeof body.phone === 'string' ? body.phone.trim() : ''
-    const subject = typeof body.subject === 'string' ? body.subject.trim() : ''
-    const enquiry = typeof body.description === 'string'
-      ? body.description.trim()
+    const authorization = request.headers.get('authorization')
+    const suppliedSecret = authorization?.startsWith('Bearer ')
+      ? authorization.slice(7).trim()
       : ''
-    const responseId = typeof body.responseId === 'string'
-      ? body.responseId.trim()
+
+    if (!suppliedSecret || suppliedSecret.length > 500) {
+      return NextResponse.json(
+        { error: 'Unauthorised request.' },
+        { status: 401 }
+      )
+    }
+
+    let body: unknown
+
+    try {
+      body = await request.json()
+    } catch {
+      return NextResponse.json(
+        { error: 'Invalid request body.' },
+        { status: 400 }
+      )
+    }
+
+    if (
+      typeof body !== 'object' ||
+      body === null ||
+      Array.isArray(body)
+    ) {
+      return NextResponse.json(
+        { error: 'Invalid request body.' },
+        { status: 400 }
+      )
+    }
+
+    const input = body as Record<string, unknown>
+
+    const businessId =
+      typeof input.businessId === 'string'
+        ? input.businessId.trim()
+        : ''
+
+    if (!isValidUuid(businessId)) {
+      return NextResponse.json(
+        { error: 'Invalid business ID.' },
+        { status: 400 }
+      )
+    }
+
+    const supabase = getAdminClient()
+
+    const { data: integration, error: integrationError } = await supabase
+      .from('business_integrations')
+      .select('business_id, google_forms_secret_hash, google_forms_enabled')
+      .eq('business_id', businessId)
+      .eq('google_forms_enabled', true)
+      .maybeSingle()
+
+    if (integrationError) {
+      console.error('Google Forms integration lookup failed:', integrationError.message)
+
+      return NextResponse.json(
+        { error: 'Unable to verify the integration.' },
+        { status: 500 }
+      )
+    }
+
+    if (
+      !integration ||
+      !integration.google_forms_secret_hash ||
+      !verifySecret(suppliedSecret, integration.google_forms_secret_hash)
+    ) {
+      return NextResponse.json(
+        { error: 'Unauthorised request.' },
+        { status: 401 }
+      )
+    }
+
+    const { data: owners, error: ownerError } = await supabase
+      .from('business_members')
+      .select('user_id')
+      .eq('business_id', businessId)
+      .eq('role', 'owner')
+
+    if (ownerError) {
+      console.error('Google Forms business owner lookup failed:', ownerError.message)
+
+      return NextResponse.json(
+        { error: 'Unable to verify the business owner.' },
+        { status: 500 }
+      )
+    }
+
+    if (!owners || owners.length !== 1 || !owners[0].user_id) {
+      console.error('Google Forms integration requires exactly one business owner.')
+
+      return NextResponse.json(
+        { error: 'Business ownership configuration is invalid.' },
+        { status: 500 }
+      )
+    }
+
+    const userId = owners[0].user_id
+
+    const name = typeof input.name === 'string' ? input.name.trim() : ''
+    const email = typeof input.email === 'string' ? input.email.trim() : ''
+    const phone = typeof input.phone === 'string' ? input.phone.trim() : ''
+    const subject = typeof input.subject === 'string' ? input.subject.trim() : ''
+    const enquiry = typeof input.description === 'string'
+      ? input.description.trim()
       : ''
-    const submittedAt = typeof body.timestamp === 'string'
-      ? body.timestamp
+    const responseId = typeof input.responseId === 'string'
+      ? input.responseId.trim()
+      : ''
+    const submittedAt = typeof input.timestamp === 'string'
+      ? input.timestamp
       : null
-    const isDuplicate = body.isDuplicate === true
 
     if (
       !name ||
@@ -167,35 +269,28 @@ if (!secret || !suppliedSecret || suppliedSecret !== secret) {
       )
     }
 
-    const userId = process.env.NEXAFLOW_TEST_USER_ID?.trim()
-
-    if (!userId) {
-      return NextResponse.json(
-        { error: 'Integration configuration is incomplete.' },
-        { status: 500 }
-      )
+    if (input.isDuplicate === true) {
+      return NextResponse.json({
+        success: true,
+        duplicate: true,
+        message: 'This customer enquiry was identified as a duplicate and was not imported.',
+      })
     }
-if (isDuplicate) {
-  return NextResponse.json({
-    success: true,
-    duplicate: true,
-    message: 'This customer enquiry was identified as a duplicate and was not imported.',
-  })
-}
-    const supabase = getAdminClient()
+
     const category = categoriseEnquiry(`${subject} ${enquiry}`)
 
     const { data: lead, error: insertError } = await supabase
       .from('leads')
       .insert({
         user_id: userId,
+        business_id: businessId,
         name,
         email,
         phone,
         enquiry,
         enquiry_subject: subject,
         enquiry_category: category,
-        duplicate_status: isDuplicate ? 'Duplicate' : 'New Enquiry',
+        duplicate_status: 'New Enquiry',
         source: 'google_forms',
         google_form_response_id: responseId,
         form_submitted_at: submittedAt,
@@ -225,6 +320,7 @@ if (isDuplicate) {
       .from('lead_follow_ups')
       .insert({
         user_id: userId,
+        business_id: businessId,
         lead_id: lead.id,
         status: 'Pending',
       })
@@ -252,7 +348,7 @@ if (isDuplicate) {
           ai_category: analysis.category,
         })
         .eq('id', lead.id)
-        .eq('user_id', userId)
+        .eq('business_id', businessId)
 
       if (updateError) {
         throw updateError
