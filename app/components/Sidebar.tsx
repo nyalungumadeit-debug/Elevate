@@ -1,6 +1,7 @@
 ﻿'use client'
 
 import Link from 'next/link'
+import { supabase } from '../supabase'
 import { useBusiness } from './BusinessContextProvider'
 
 const navigation = [
@@ -20,6 +21,17 @@ export default function Sidebar({ active }: { active: string }) {
     loading,
     error,
   } = useBusiness()
+
+  const handleSignOut = async () => {
+    const { error } = await supabase.auth.signOut()
+
+    if (error) {
+      console.error('Sign out error:', error.message)
+      return
+    }
+
+    window.location.replace('/login')
+  }
 
   return (
     <aside className="nexaflow-sidebar">
@@ -70,6 +82,14 @@ export default function Sidebar({ active }: { active: string }) {
         })}
       </nav>
 
+      <button
+        type="button"
+        className="nexaflow-signout"
+        onClick={handleSignOut}
+      >
+        Sign Out
+      </button>
+
       <style jsx global>{`
         .nexaflow-sidebar {
           width: 240px;
@@ -80,6 +100,8 @@ export default function Sidebar({ active }: { active: string }) {
           padding: 30px 20px;
           min-height: 100vh;
           align-self: stretch;
+          display: flex;
+          flex-direction: column;
         }
 
         .nexaflow-logo {
@@ -176,6 +198,26 @@ export default function Sidebar({ active }: { active: string }) {
           font-weight: 600;
         }
 
+        .nexaflow-signout {
+          width: 100%;
+          margin-top: auto;
+          padding: 13px;
+          color: #ff9b9b;
+          background: #211b29;
+          border: 1px solid #63404a;
+          border-radius: 8px;
+          font-size: 15px;
+          font-weight: 600;
+          cursor: pointer;
+          transition: background 0.2s, border-color 0.2s;
+        }
+
+        .nexaflow-signout:hover {
+          background: #38212b;
+          border-color: #ff7777;
+          color: #fff;
+        }
+
         @media (max-width: 700px) {
           .nexaflow-sidebar {
             width: 100%;
@@ -210,6 +252,10 @@ export default function Sidebar({ active }: { active: string }) {
             text-align: center;
             font-size: 14px;
             white-space: normal;
+          }
+
+          .nexaflow-signout {
+            margin-top: 16px;
           }
         }
       `}</style>
