@@ -45,6 +45,44 @@ async function authenticate(request: NextRequest) {
   return { supabase, user }
 }
 
+async function getSelectedBusiness(
+  request: NextRequest,
+  supabase: ReturnType<typeof getSupabaseClient>,
+  userId: string
+) {
+  const requestedBusinessId = request.headers.get('x-business-id')
+
+  const { data: memberships, error } = await supabase
+    .from('business_members')
+    .select('business_id')
+    .eq('user_id', userId)
+
+  if (error || !memberships?.length) {
+    return { error: 'No business membership found.', status: 403 as const }
+  }
+
+  if (requestedBusinessId) {
+    const membership = memberships.find(
+      (item) => item.business_id === requestedBusinessId
+    )
+
+    if (!membership) {
+      return { error: 'You do not have access to this business.', status: 403 as const }
+    }
+
+    return { businessId: membership.business_id }
+  }
+
+  if (memberships.length === 1) {
+    return { businessId: memberships[0].business_id }
+  }
+
+  return {
+    error: 'Please select a business before continuing.',
+    status: 400 as const,
+  }
+}
+
 function isValidUuid(value: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
 }
@@ -66,7 +104,7 @@ function isOptionalString(value: unknown): value is string | null | undefined {
   return value === undefined || value === null || typeof value === 'string'
 }
 
-// GET: Retrieve sales and calculate revenue figures.
+// GET: Retrieve sales and calculate revenue figures for the selected business.
 export async function GET(request: NextRequest) {
   try {
     const auth = await authenticate(request)
@@ -78,10 +116,23 @@ export async function GET(request: NextRequest) {
       )
     }
 
+    const selected = await getSelectedBusiness(
+      request,
+      auth.supabase,
+      auth.user.id
+    )
+
+    if ('error' in selected) {
+      return NextResponse.json(
+        { error: selected.error },
+        { status: selected.status }
+      )
+    }
+
     const { data: sales, error } = await auth.supabase
       .from('sales')
       .select('*')
-      .eq('user_id', auth.user.id)
+      .eq('business_id', selected.businessId)
       .order('sale_date', { ascending: false })
 
     if (error) {
@@ -143,6 +194,19 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: auth.error },
         { status: auth.status }
+      )
+    }
+
+    const selected = await getSelectedBusiness(
+      request,
+      auth.supabase,
+      auth.user.id
+    )
+
+    if ('error' in selected) {
+      return NextResponse.json(
+        { error: selected.error },
+        { status: selected.status }
       )
     }
 
@@ -283,13 +347,13 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // The database function verifies appointment and lead ownership.
-    // It creates the sale and updates the lead and follow-up atomically.
-
+    // The database function must verify business membership
+    // and ensure linked records belong to this same business.
     const { data, error } = await auth.supabase.rpc(
       'create_sale_with_lead_conversion',
       {
         p_sale: {
+          business_id: selected.businessId,
           appointment_id: appointment_id || null,
           lead_id: lead_id || null,
           customer_name: name,
@@ -311,12 +375,13 @@ export async function POST(request: NextRequest) {
 
       const ownershipError =
         error?.message?.includes('not found or not owned') ||
+        error?.message?.includes('not found or not in this business') ||
         error?.message?.includes('invalid input syntax')
 
       return NextResponse.json(
         {
           error: ownershipError
-            ? 'The selected lead or appointment is invalid.'
+            ? 'The selected lead or appointment is invalid for this business.'
             : 'Unable to create sale. No sale was saved.',
         },
         { status: ownershipError ? 400 : 500 }

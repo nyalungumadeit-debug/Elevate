@@ -40,6 +40,54 @@ async function authenticate(request: Request) {
   }
 }
 
+async function getSelectedBusiness(
+  request: Request,
+  supabase: ReturnType<typeof getSupabaseClient>,
+  userId: string
+) {
+  const requestedBusinessId = request.headers.get('x-business-id')
+
+  const { data: memberships, error } = await supabase
+    .from('business_members')
+    .select('business_id')
+    .eq('user_id', userId)
+
+  if (error) {
+    console.error('BUSINESS MEMBERSHIP ERROR:', error.message)
+    return { businessId: null, error: 'Unable to verify business access.', status: 500 }
+  }
+
+  if (!memberships?.length) {
+    return { businessId: null, error: 'You do not belong to a business.', status: 403 }
+  }
+
+  if (requestedBusinessId) {
+    const hasAccess = memberships.some(
+      membership => membership.business_id === requestedBusinessId
+    )
+
+    if (!hasAccess) {
+      return { businessId: null, error: 'You do not have access to the selected business.', status: 403 }
+    }
+
+    return { businessId: requestedBusinessId, error: null, status: 200 }
+  }
+
+  if (memberships.length !== 1) {
+    return {
+      businessId: null,
+      error: 'Please select a business before continuing.',
+      status: 400,
+    }
+  }
+
+  return {
+    businessId: memberships[0].business_id,
+    error: null,
+    status: 200,
+  }
+}
+
 function isValidDate(value: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
 
@@ -66,10 +114,23 @@ export async function GET(request: Request) {
       )
     }
 
+    const selectedBusiness = await getSelectedBusiness(
+      request,
+      auth.supabase,
+      auth.user.id
+    )
+
+    if (selectedBusiness.error || !selectedBusiness.businessId) {
+      return NextResponse.json(
+        { error: selectedBusiness.error },
+        { status: selectedBusiness.status }
+      )
+    }
+
     const { data: appointments, error } = await auth.supabase
       .from('appointments')
       .select('*')
-      .eq('user_id', auth.user.id)
+      .eq('business_id', selectedBusiness.businessId)
       .order('appointment_date', { ascending: true })
       .order('appointment_time', { ascending: true })
 
@@ -198,10 +259,24 @@ export async function POST(request: Request) {
       )
     }
 
+    const selectedBusiness = await getSelectedBusiness(
+      request,
+      auth.supabase,
+      auth.user.id
+    )
+
+    if (selectedBusiness.error || !selectedBusiness.businessId) {
+      return NextResponse.json(
+        { error: selectedBusiness.error },
+        { status: selectedBusiness.status }
+      )
+    }
+
     const { data: appointment, error } = await auth.supabase
       .from('appointments')
       .insert({
         user_id: auth.user.id,
+        business_id: selectedBusiness.businessId,
         customer_name: name,
         customer_email: email || null,
         customer_phone: phone,

@@ -68,6 +68,54 @@ function getAdminClient() {
   })
 }
 
+async function getSelectedBusiness(
+  request: Request,
+  userId: string,
+  admin: ReturnType<typeof getAdminClient>
+) {
+  const requestedBusinessId = request.headers.get('x-business-id')
+
+  const { data: memberships, error } = await admin
+    .from('business_members')
+    .select('business_id')
+    .eq('user_id', userId)
+
+  if (error || !memberships?.length) {
+    return {
+      error: 'No business membership found.',
+      status: 403 as const,
+    }
+  }
+
+  if (requestedBusinessId) {
+    const membership = memberships.find(
+      item => item.business_id === requestedBusinessId
+    )
+
+    if (!membership) {
+      return {
+        error: 'You do not have access to this business.',
+        status: 403 as const,
+      }
+    }
+
+    return {
+      businessId: membership.business_id,
+    }
+  }
+
+  if (memberships.length === 1) {
+    return {
+      businessId: memberships[0].business_id,
+    }
+  }
+
+  return {
+    error: 'Please select a business before continuing.',
+    status: 400 as const,
+  }
+}
+
 export async function GET(request: Request) {
   try {
     const auth = await getAuthenticatedUser(request)
@@ -80,6 +128,20 @@ export async function GET(request: Request) {
     }
 
     const admin = getAdminClient()
+
+    const selected = await getSelectedBusiness(
+      request,
+      auth.user.id,
+      admin
+    )
+
+    if ('error' in selected) {
+      return NextResponse.json(
+        { error: selected.error },
+        { status: selected.status }
+      )
+    }
+
     const { searchParams } = new URL(request.url)
     const conversationId = searchParams.get('conversationId')
 
@@ -94,9 +156,9 @@ export async function GET(request: Request) {
       const { data: conversation, error: conversationError } =
         await admin
           .from('whatsapp_conversations')
-          .select('id')
+          .select('id, business_id')
           .eq('id', conversationId)
-          .eq('user_id', auth.user.id)
+          .eq('business_id', selected.businessId)
           .maybeSingle()
 
       if (conversationError) {
@@ -119,6 +181,7 @@ export async function GET(request: Request) {
         .from('whatsapp_messages')
         .select('id, conversation_id, direction, message_text, created_at')
         .eq('conversation_id', conversationId)
+        .eq('business_id', selected.businessId)
         .order('created_at', { ascending: true })
 
       if (messagesError) {
@@ -137,9 +200,9 @@ export async function GET(request: Request) {
       await admin
         .from('whatsapp_conversations')
         .select(
-          'id, user_id, customer_phone, created_at, updated_at, handling_mode'
+          'id, user_id, business_id, customer_phone, created_at, updated_at, handling_mode'
         )
-        .eq('user_id', auth.user.id)
+        .eq('business_id', selected.businessId)
         .order('updated_at', { ascending: false })
 
     if (conversationsError) {
@@ -155,12 +218,13 @@ export async function GET(request: Request) {
       return NextResponse.json({ conversations: [] })
     }
 
-    const conversationIds = conversations.map((item) => item.id)
+    const conversationIds = conversations.map(item => item.id)
 
     const { data: messages, error: messagesError } = await admin
       .from('whatsapp_messages')
       .select('id, conversation_id, direction, message_text, created_at')
       .in('conversation_id', conversationIds)
+      .eq('business_id', selected.businessId)
       .order('created_at', { ascending: false })
       .limit(500)
 
@@ -186,7 +250,7 @@ export async function GET(request: Request) {
       messageCounts.set(id, (messageCounts.get(id) ?? 0) + 1)
     }
 
-    const result = conversations.map((conversation) => ({
+    const result = conversations.map(conversation => ({
       ...conversation,
       latestMessage: latestMessages.get(conversation.id) ?? null,
       messageCount: messageCounts.get(conversation.id) ?? 0,
@@ -211,6 +275,21 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { error: auth.error },
         { status: 401 }
+      )
+    }
+
+    const admin = getAdminClient()
+
+    const selected = await getSelectedBusiness(
+      request,
+      auth.user.id,
+      admin
+    )
+
+    if ('error' in selected) {
+      return NextResponse.json(
+        { error: selected.error },
+        { status: selected.status }
       )
     }
 
@@ -251,8 +330,6 @@ export async function POST(request: Request) {
       )
     }
 
-    const admin = getAdminClient()
-
     const { data: conversation, error } = await admin
       .from('whatsapp_conversations')
       .update({
@@ -260,7 +337,7 @@ export async function POST(request: Request) {
         updated_at: new Date().toISOString(),
       })
       .eq('id', conversationId)
-      .eq('user_id', auth.user.id)
+      .eq('business_id', selected.businessId)
       .select('id, handling_mode')
       .maybeSingle()
 

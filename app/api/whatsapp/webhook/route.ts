@@ -45,19 +45,6 @@ export async function POST(request: Request) {
     }
 
     const data = JSON.parse(body)
-    console.log('WHATSAPP WEBHOOK DIAGNOSTIC:', {
-  object: data.object,
-  entries: data.entry?.length ?? 0,
-  changes: data.entry?.flatMap((entry: any) =>
-    (entry.changes ?? []).map((change: any) => ({
-      field: change.field,
-      phoneNumberId: change.value?.metadata?.phone_number_id,
-      configuredPhoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID?.trim(),
-      messages: change.value?.messages?.length ?? 0,
-      statuses: change.value?.statuses?.length ?? 0,
-    }))
-  ),
-})
 
     const apiKey = process.env.OPENAI_API_KEY?.trim()
     const accessToken = process.env.WHATSAPP_ACCESS_TOKEN?.trim()
@@ -91,11 +78,51 @@ export async function POST(request: Request) {
       },
     })
 
+    // Resolve the business connected to the configured WhatsApp owner.
+    // Until business-level WhatsApp integrations exist, this webhook
+    // supports exactly one business for this configured WhatsApp account.
+    const { data: memberships, error: membershipError } = await supabase
+      .from('business_members')
+      .select('business_id')
+      .eq('user_id', userId)
+
+    if (membershipError) {
+      console.error('WhatsApp business lookup failed:', membershipError)
+      return new Response('Business lookup failed', { status: 500 })
+    }
+
+    if (!memberships || memberships.length !== 1) {
+      console.error(
+        'WhatsApp webhook requires exactly one configured business. Found:',
+        memberships?.length ?? 0
+      )
+      return new Response('WhatsApp business mapping is ambiguous', {
+        status: 500,
+      })
+    }
+
+    const businessId = memberships[0].business_id
+
+    console.log('WHATSAPP WEBHOOK DIAGNOSTIC:', {
+      object: data.object,
+      entries: data.entry?.length ?? 0,
+      businessId,
+      changes: data.entry?.flatMap((entry: any) =>
+        (entry.changes ?? []).map((change: any) => ({
+          field: change.field,
+          phoneNumberId: change.value?.metadata?.phone_number_id,
+          configuredPhoneNumberId: phoneNumberId,
+          messages: change.value?.messages?.length ?? 0,
+          statuses: change.value?.statuses?.length ?? 0,
+        }))
+      ),
+    })
+
     for (const entry of data.entry ?? []) {
       for (const change of entry.changes ?? []) {
         const value = change.value
 
-        // Only process messages sent to our configured WhatsApp number.
+        // Only process messages sent to the configured WhatsApp number.
         if (
           value?.messages?.length &&
           value.metadata?.phone_number_id !== phoneNumberId
@@ -115,6 +142,7 @@ export async function POST(request: Request) {
             from: customerNumber,
             type: message.type,
             id: whatsappMessageId,
+            businessId,
           })
 
           if (
@@ -126,11 +154,13 @@ export async function POST(request: Request) {
           }
 
           try {
-            // 1. Find or create this customer's conversation.
+            // 1. Find or create the customer's conversation
+            // within the resolved business.
             const { data: existingConversation, error: lookupError } =
               await supabase
                 .from('whatsapp_conversations')
                 .select('id, handling_mode')
+                .eq('business_id', businessId)
                 .eq('user_id', userId)
                 .eq('customer_phone', customerNumber)
                 .maybeSingle()
@@ -149,6 +179,7 @@ export async function POST(request: Request) {
                   .from('whatsapp_conversations')
                   .insert({
                     user_id: userId,
+                    business_id: businessId,
                     customer_phone: customerNumber,
                     updated_at: new Date().toISOString(),
                   })
@@ -164,11 +195,12 @@ export async function POST(request: Request) {
               conversation = newConversation
             }
 
-            // 2. Save the incoming customer message.
+            // 2. Save the incoming message with its business ID.
             const { error: incomingError } = await supabase
               .from('whatsapp_messages')
               .insert({
                 conversation_id: conversation.id,
+                business_id: businessId,
                 direction: 'incoming',
                 message_text: customerMessage.trim(),
                 whatsapp_message_id: whatsappMessageId ?? null,
@@ -186,14 +218,20 @@ export async function POST(request: Request) {
               )
             }
 
-            // Update conversation activity.
-            await supabase
+            // Update activity within the same business.
+            const { error: activityError } = await supabase
               .from('whatsapp_conversations')
               .update({
                 updated_at: new Date().toISOString(),
               })
               .eq('id', conversation.id)
-              .eq('user_id', userId)
+              .eq('business_id', businessId)
+
+            if (activityError) {
+              throw new Error(
+                `Conversation activity update failed: ${activityError.message}`
+              )
+            }
 
             // Pause AI replies when a human is handling the conversation.
             if (conversation.handling_mode === 'human') {
@@ -201,11 +239,12 @@ export async function POST(request: Request) {
               continue
             }
 
-            // 3. Retrieve the customer's last 20 messages.
+            // 3. Retrieve this business conversation's last 20 messages.
             const { data: history, error: historyError } = await supabase
               .from('whatsapp_messages')
               .select('direction, message_text')
               .eq('conversation_id', conversation.id)
+              .eq('business_id', businessId)
               .order('created_at', { ascending: false })
               .limit(20)
 
@@ -245,7 +284,7 @@ export async function POST(request: Request) {
                 .from('whatsapp_conversations')
                 .select('handling_mode')
                 .eq('id', conversation.id)
-                .eq('user_id', userId)
+                .eq('business_id', businessId)
                 .maybeSingle()
 
             if (latestError) {
@@ -302,7 +341,7 @@ export async function POST(request: Request) {
               )
             }
 
-            // 7. Save the successful AI reply.
+            // 7. Save the successful AI reply with its business ID.
             const outgoingMessageId =
               whatsappData.messages?.[0]?.id
 
@@ -310,6 +349,7 @@ export async function POST(request: Request) {
               .from('whatsapp_messages')
               .insert({
                 conversation_id: conversation.id,
+                business_id: businessId,
                 direction: 'outgoing',
                 message_text: aiResponse,
                 whatsapp_message_id: outgoingMessageId ?? null,
@@ -328,7 +368,7 @@ export async function POST(request: Request) {
                 updated_at: new Date().toISOString(),
               })
               .eq('id', conversation.id)
-              .eq('user_id', userId)
+              .eq('business_id', businessId)
 
             console.log('WHATSAPP AI REPLY SENT:', outgoingMessageId)
             console.log('WHATSAPP CONVERSATION MEMORY SAVED.')

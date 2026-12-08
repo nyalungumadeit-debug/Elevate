@@ -1,6 +1,7 @@
 ﻿'use client'
 
 import Link from 'next/link'
+import { useBusiness } from './BusinessContextProvider'
 
 const navigation = [
   { label: 'Dashboard', href: '/' },
@@ -12,11 +13,44 @@ const navigation = [
 ]
 
 export default function Sidebar({ active }: { active: string }) {
+  const {
+    businesses,
+    selectedBusinessId,
+    setSelectedBusinessId,
+    loading,
+    error,
+  } = useBusiness()
+
   return (
     <aside className="nexaflow-sidebar">
       <h2 className="nexaflow-logo">
         NexaFlow <span>AI</span>
       </h2>
+
+      <div className="nexaflow-business-selector">
+        <label htmlFor="business-select">CURRENT BUSINESS</label>
+
+        <select
+          id="business-select"
+          value={selectedBusinessId}
+          onChange={(event) => setSelectedBusinessId(event.target.value)}
+          disabled={loading || businesses.length === 0}
+        >
+          {loading && <option value="">Loading businesses...</option>}
+
+          {!loading && businesses.length === 0 && (
+            <option value="">No businesses found</option>
+          )}
+
+          {businesses.map((business) => (
+            <option key={business.id} value={business.id}>
+              {business.name}
+            </option>
+          ))}
+        </select>
+
+        {error && <p className="nexaflow-business-error">{error}</p>}
+      </div>
 
       <p className="nexaflow-menu-label">MAIN MENU</p>
 
@@ -50,12 +84,56 @@ export default function Sidebar({ active }: { active: string }) {
 
         .nexaflow-logo {
           font-size: 23px;
-          margin: 0 0 50px;
+          margin: 0 0 30px;
           color: #fff;
         }
 
         .nexaflow-logo span {
           color: #3985ff;
+        }
+
+        .nexaflow-business-selector {
+          margin-bottom: 30px;
+        }
+
+        .nexaflow-business-selector label {
+          display: block;
+          color: #71819b;
+          font-size: 11px;
+          letter-spacing: 1.2px;
+          margin-bottom: 9px;
+        }
+
+        .nexaflow-business-selector select {
+          width: 100%;
+          box-sizing: border-box;
+          padding: 11px;
+          color: #fff;
+          background: #111d31;
+          border: 1px solid #30476a;
+          border-radius: 8px;
+          font-size: 14px;
+          outline: none;
+        }
+
+        .nexaflow-business-selector select:focus {
+          border-color: #3985ff;
+        }
+
+        .nexaflow-business-selector select:disabled {
+          opacity: 0.65;
+        }
+
+        .nexaflow-business-selector option {
+          color: #fff;
+          background: #111d31;
+        }
+
+        .nexaflow-business-error {
+          color: #ff8b8b;
+          font-size: 12px;
+          margin-top: 8px;
+          overflow-wrap: anywhere;
         }
 
         .nexaflow-menu-label {
@@ -111,6 +189,10 @@ export default function Sidebar({ active }: { active: string }) {
           .nexaflow-logo {
             font-size: 20px;
             margin: 0 0 12px;
+          }
+
+          .nexaflow-business-selector {
+            margin-bottom: 16px;
           }
 
           .nexaflow-menu-label {

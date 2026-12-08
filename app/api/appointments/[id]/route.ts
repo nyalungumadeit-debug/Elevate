@@ -18,6 +18,54 @@ function getSupabaseClient(token: string) {
   })
 }
 
+async function getSelectedBusiness(
+  request: Request,
+  supabase: ReturnType<typeof getSupabaseClient>,
+  userId: string
+) {
+  const requestedBusinessId = request.headers.get('x-business-id')
+
+  const { data: memberships, error } = await supabase
+    .from('business_members')
+    .select('business_id')
+    .eq('user_id', userId)
+
+  if (error) {
+    console.error('BUSINESS MEMBERSHIP ERROR:', error.message)
+    return { businessId: null, error: 'Unable to verify business access.', status: 500 }
+  }
+
+  if (!memberships?.length) {
+    return { businessId: null, error: 'You do not belong to a business.', status: 403 }
+  }
+
+  if (requestedBusinessId) {
+    const hasAccess = memberships.some(
+      membership => membership.business_id === requestedBusinessId
+    )
+
+    if (!hasAccess) {
+      return { businessId: null, error: 'You do not have access to the selected business.', status: 403 }
+    }
+
+    return { businessId: requestedBusinessId, error: null, status: 200 }
+  }
+
+  if (memberships.length !== 1) {
+    return {
+      businessId: null,
+      error: 'Please select a business before continuing.',
+      status: 400,
+    }
+  }
+
+  return {
+    businessId: memberships[0].business_id,
+    error: null,
+    status: 200,
+  }
+}
+
 export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
@@ -50,6 +98,19 @@ export async function PATCH(
       return NextResponse.json(
         { error: 'Authentication failed.' },
         { status: 401 }
+      )
+    }
+
+    const selectedBusiness = await getSelectedBusiness(
+      request,
+      supabase,
+      authData.user.id
+    )
+
+    if (selectedBusiness.error || !selectedBusiness.businessId) {
+      return NextResponse.json(
+        { error: selectedBusiness.error },
+        { status: selectedBusiness.status }
       )
     }
 
@@ -110,9 +171,9 @@ export async function PATCH(
       .from('appointments')
       .update({ status })
       .eq('id', id)
-      .eq('user_id', authData.user.id)
+      .eq('business_id', selectedBusiness.businessId)
       .select('*')
-      .single()
+      .maybeSingle()
 
     if (error) {
       console.error('APPOINTMENT UPDATE DATABASE ERROR:', error)
@@ -120,6 +181,13 @@ export async function PATCH(
       return NextResponse.json(
         { error: 'Unable to update appointment. Please try again.' },
         { status: 500 }
+      )
+    }
+
+    if (!appointment) {
+      return NextResponse.json(
+        { error: 'Appointment not found in the selected business.' },
+        { status: 404 }
       )
     }
 

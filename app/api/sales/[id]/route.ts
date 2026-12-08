@@ -22,6 +22,58 @@ function isValidUuid(value: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
 }
 
+async function getSelectedBusiness(
+  request: NextRequest,
+  supabase: ReturnType<typeof getSupabaseClient>,
+  userId: string
+) {
+  const requestedBusinessId = request.headers.get('x-business-id')?.trim()
+
+  const { data: memberships, error } = await supabase
+    .from('business_members')
+    .select('business_id')
+    .eq('user_id', userId)
+
+  if (error) {
+    console.error('Business membership lookup error:', error)
+    return { businessId: null, error: 'Unable to verify business access.', status: 500 }
+  }
+
+  if (!memberships || memberships.length === 0) {
+    return { businessId: null, error: 'You do not belong to a business.', status: 403 }
+  }
+
+  if (requestedBusinessId) {
+    if (!isValidUuid(requestedBusinessId)) {
+      return { businessId: null, error: 'Invalid business ID.', status: 400 }
+    }
+
+    const hasAccess = memberships.some(
+      membership => membership.business_id === requestedBusinessId
+    )
+
+    if (!hasAccess) {
+      return { businessId: null, error: 'You do not have access to this business.', status: 403 }
+    }
+
+    return { businessId: requestedBusinessId, error: null, status: 200 }
+  }
+
+  if (memberships.length !== 1) {
+    return {
+      businessId: null,
+      error: 'Select a business before recording a payment.',
+      status: 400,
+    }
+  }
+
+  return {
+    businessId: memberships[0].business_id,
+    error: null,
+    status: 200,
+  }
+}
+
 export async function PATCH(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
@@ -56,6 +108,16 @@ export async function PATCH(
       return NextResponse.json(
         { error: 'Authentication failed.' },
         { status: 401 }
+      )
+    }
+
+    const { businessId, error: businessError, status: businessStatus } =
+      await getSelectedBusiness(request, supabase, user.id)
+
+    if (businessError || !businessId) {
+      return NextResponse.json(
+        { error: businessError || 'Business selection required.' },
+        { status: businessStatus }
       )
     }
 
@@ -147,12 +209,12 @@ export async function PATCH(
       .from('sales')
       .select('id, total_amount, amount_paid')
       .eq('id', id)
-      .eq('user_id', user.id)
+      .eq('business_id', businessId)
       .single()
 
     if (saleError || !sale) {
       return NextResponse.json(
-        { error: 'Sale not found.' },
+        { error: 'Sale not found in the selected business.' },
         { status: 404 }
       )
     }
@@ -197,7 +259,7 @@ export async function PATCH(
           ? 'Partially Paid'
           : 'Unpaid'
 
-    // Only update if the balance has not changed since it was read.
+    // Prevent overwriting a payment recorded by another request.
     const { data: updatedSale, error: updateError } = await supabase
       .from('sales')
       .update({
@@ -207,7 +269,7 @@ export async function PATCH(
         updated_at: new Date().toISOString(),
       })
       .eq('id', id)
-      .eq('user_id', user.id)
+      .eq('business_id', businessId)
       .eq('amount_paid', sale.amount_paid)
       .select()
       .maybeSingle()

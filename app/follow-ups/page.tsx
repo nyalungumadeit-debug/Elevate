@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../supabase'
 import Sidebar from '../components/Sidebar'
+import { useBusiness } from '../components/BusinessContextProvider'
 
 type Lead = {
   id: string
@@ -185,6 +186,8 @@ function StatCard({
 }
 
 export default function FollowUpsPage() {
+  const { selectedBusinessId, loading: businessLoading } = useBusiness()
+
   const [followUps, setFollowUps] = useState<FollowUp[]>([])
   const [stats, setStats] = useState<Stats>(emptyStats)
   const [loading, setLoading] = useState(true)
@@ -192,7 +195,7 @@ export default function FollowUpsPage() {
   const [updatingId, setUpdatingId] = useState<string | null>(null)
   const [successMessage, setSuccessMessage] = useState('')
 
-  const loadFollowUps = useCallback(async () => {
+  const loadFollowUps = useCallback(async (businessId: string) => {
     setLoading(true)
     setError('')
 
@@ -201,15 +204,14 @@ export default function FollowUpsPage() {
         await supabase.auth.getSession()
 
       if (sessionError || !sessionData.session) {
-        setError('Please sign in to view your follow-ups.')
-        setLoading(false)
-        return
+        throw new Error('Please sign in to view your follow-ups.')
       }
 
       const response = await fetch('/api/follow-ups', {
         method: 'GET',
         headers: {
           Authorization: `Bearer ${sessionData.session.access_token}`,
+          'x-business-id': businessId,
         },
         cache: 'no-store',
       })
@@ -234,16 +236,103 @@ export default function FollowUpsPage() {
           ? err.message
           : 'Something went wrong while loading follow-ups.'
       )
+      setFollowUps([])
+      setStats(emptyStats)
     } finally {
       setLoading(false)
     }
   }, [])
 
   useEffect(() => {
-    void loadFollowUps()
-  }, [loadFollowUps])
+    let active = true
+
+    if (businessLoading) {
+      return () => {
+        active = false
+      }
+    }
+
+    if (!selectedBusinessId) {
+      setFollowUps([])
+      setStats(emptyStats)
+      setLoading(false)
+      setError('Select a business to view its follow-ups.')
+      return () => {
+        active = false
+      }
+    }
+
+    setFollowUps([])
+    setStats(emptyStats)
+    setSuccessMessage('')
+
+    const load = async () => {
+      setLoading(true)
+      setError('')
+
+      try {
+        const { data: sessionData, error: sessionError } =
+          await supabase.auth.getSession()
+
+        if (sessionError || !sessionData.session) {
+          throw new Error('Please sign in to view your follow-ups.')
+        }
+
+        const response = await fetch('/api/follow-ups', {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${sessionData.session.access_token}`,
+            'x-business-id': selectedBusinessId,
+          },
+          cache: 'no-store',
+        })
+
+        const result = await response.json()
+
+        if (!response.ok) {
+          throw new Error(result.error || 'Unable to load follow-ups.')
+        }
+
+        if (!active) return
+
+        setFollowUps(result.followUps ?? [])
+        setStats({
+          totalFollowUps: result.totalFollowUps ?? 0,
+          pendingCount: result.pendingCount ?? 0,
+          contactedCount: result.contactedCount ?? 0,
+          resolvedCount: result.resolvedCount ?? 0,
+          overdueCount: result.overdueCount ?? 0,
+        })
+      } catch (err) {
+        if (!active) return
+
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Something went wrong while loading follow-ups.'
+        )
+        setFollowUps([])
+        setStats(emptyStats)
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+
+    void load()
+
+    return () => {
+      active = false
+    }
+  }, [selectedBusinessId, businessLoading])
 
   async function updateStatus(id: string, status: FollowUp['status']) {
+    const businessId = selectedBusinessId
+
+    if (!businessId) {
+      setError('Please select a business first.')
+      return
+    }
+
     setUpdatingId(id)
     setError('')
     setSuccessMessage('')
@@ -261,6 +350,7 @@ export default function FollowUpsPage() {
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${sessionData.session.access_token}`,
+          'x-business-id': businessId,
         },
         body: JSON.stringify({ id, status }),
       })
@@ -272,7 +362,10 @@ export default function FollowUpsPage() {
       }
 
       setSuccessMessage('Follow-up status updated successfully.')
-      await loadFollowUps()
+
+      if (selectedBusinessId === businessId) {
+        await loadFollowUps(businessId)
+      }
     } catch (err) {
       setError(
         err instanceof Error
@@ -321,8 +414,12 @@ export default function FollowUpsPage() {
             <button
               type="button"
               style={styles.button}
-              onClick={() => void loadFollowUps()}
-              disabled={loading}
+              onClick={() => {
+                if (selectedBusinessId) {
+                  void loadFollowUps(selectedBusinessId)
+                }
+              }}
+              disabled={loading || businessLoading || !selectedBusinessId}
             >
               {loading ? 'Loading...' : 'Refresh'}
             </button>
@@ -340,7 +437,7 @@ export default function FollowUpsPage() {
             </p>
           )}
 
-          {loading ? (
+          {businessLoading || loading ? (
             <div style={styles.message}>Loading follow-ups...</div>
           ) : followUps.length === 0 ? (
             <div style={styles.message}>

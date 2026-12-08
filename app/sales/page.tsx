@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import type { FormEvent, CSSProperties } from 'react'
 import Link from 'next/link'
 import { supabase } from '../supabase'
+import { useBusiness } from '../components/BusinessContextProvider'
 
 type Sale = {
   id: string
@@ -67,6 +68,8 @@ function getPaymentStatusOrder(status: string) {
 }
 
 export default function SalesPage() {
+  const { selectedBusinessId, loading: businessLoading } = useBusiness()
+
   const [sales, setSales] = useState<Sale[]>([])
   const [leads, setLeads] = useState<Lead[]>([])
   const [loading, setLoading] = useState(true)
@@ -119,14 +122,17 @@ export default function SalesPage() {
     return data.session.access_token
   }
 
-  async function loadSales() {
+  async function loadSales(businessId: string) {
     setLoading(true)
     setError('')
 
     try {
       const token = await getAccessToken()
       const response = await fetch('/api/sales', {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'x-business-id': businessId,
+        },
       })
       const result = await response.json()
 
@@ -134,21 +140,30 @@ export default function SalesPage() {
         throw new Error(result.error || 'Unable to load sales.')
       }
 
-      setSales(result.sales ?? [])
+      if (selectedBusinessId === businessId) {
+        setSales(result.sales ?? [])
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load sales.')
+      if (selectedBusinessId === businessId) {
+        setError(err instanceof Error ? err.message : 'Unable to load sales.')
+      }
     } finally {
-      setLoading(false)
+      if (selectedBusinessId === businessId) {
+        setLoading(false)
+      }
     }
   }
 
-  async function loadLeads() {
+  async function loadLeads(businessId: string) {
     setLeadsLoading(true)
 
     try {
       const token = await getAccessToken()
       const response = await fetch('/api/leads', {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'x-business-id': businessId,
+        },
       })
       const result = await response.json()
 
@@ -156,19 +171,54 @@ export default function SalesPage() {
         throw new Error(result.error || 'Unable to load leads.')
       }
 
-      setLeads(result.leads ?? [])
+      if (selectedBusinessId === businessId) {
+        setLeads(result.leads ?? [])
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load leads.')
+      if (selectedBusinessId === businessId) {
+        setError(err instanceof Error ? err.message : 'Unable to load leads.')
+      }
     } finally {
-      setLeadsLoading(false)
+      if (selectedBusinessId === businessId) {
+        setLeadsLoading(false)
+      }
     }
   }
 
   useEffect(() => {
     setSaleDate(getLocalDate())
-    loadSales()
-    loadLeads()
   }, [])
+
+  useEffect(() => {
+    if (businessLoading) return
+
+    if (!selectedBusinessId) {
+      setSales([])
+      setLeads([])
+      setLoading(false)
+      setLeadsLoading(false)
+      return
+    }
+
+    setSales([])
+    setLeads([])
+    setLoading(true)
+    setLeadsLoading(true)
+    setError('')
+    setMessage('')
+    setLeadId('')
+    setCustomerName('')
+    setCustomerEmail('')
+    setCustomerPhone('')
+    setPaymentAmounts({})
+    setPaymentMethods({})
+    setProcessingPaymentId(null)
+
+    const businessId = selectedBusinessId
+
+    loadSales(businessId)
+    loadLeads(businessId)
+  }, [selectedBusinessId, businessLoading])
 
   function handleLeadSelection(selectedId: string) {
     setLeadId(selectedId)
@@ -185,6 +235,14 @@ export default function SalesPage() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+
+    if (!selectedBusinessId) {
+      setError('Please select a business before recording a sale.')
+      return
+    }
+
+    const businessId = selectedBusinessId
+
     setSaving(true)
     setError('')
     setMessage('')
@@ -196,6 +254,7 @@ export default function SalesPage() {
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
+          'x-business-id': businessId,
         },
         body: JSON.stringify({
           lead_id: leadId || null,
@@ -218,6 +277,8 @@ export default function SalesPage() {
         throw new Error(result.error || 'Unable to save sale.')
       }
 
+      if (selectedBusinessId !== businessId) return
+
       setLeadId('')
       setCustomerName('')
       setCustomerEmail('')
@@ -231,7 +292,7 @@ export default function SalesPage() {
       setNotes('')
 
       setMessage('Sale created successfully.')
-      await loadSales()
+      await loadSales(businessId)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save sale.')
     } finally {
@@ -240,6 +301,13 @@ export default function SalesPage() {
   }
 
   async function handleRecordPayment(sale: Sale) {
+    if (!selectedBusinessId) {
+      setError('Please select a business before recording a payment.')
+      return
+    }
+
+    const businessId = selectedBusinessId
+
     setError('')
     setMessage('')
 
@@ -266,6 +334,7 @@ export default function SalesPage() {
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
+          'x-business-id': businessId,
         },
         body: JSON.stringify({
           payment_amount: paymentAmount,
@@ -278,6 +347,8 @@ export default function SalesPage() {
       if (!response.ok) {
         throw new Error(result.error || 'Unable to record payment.')
       }
+
+      if (selectedBusinessId !== businessId) return
 
       setSales((current) =>
         current.map((item) => item.id === sale.id ? result.sale : item)
@@ -407,6 +478,7 @@ export default function SalesPage() {
                 style={styles.input}
                 value={leadId}
                 onChange={(event) => handleLeadSelection(event.target.value)}
+                disabled={leadsLoading || !selectedBusinessId}
               >
                 <option value="">
                   {leadsLoading ? 'Loading leads...' : 'No linked lead'}
@@ -542,7 +614,11 @@ export default function SalesPage() {
               />
             </label>
 
-            <button type="submit" disabled={saving} style={styles.submitButton}>
+            <button
+              type="submit"
+              disabled={saving || businessLoading || !selectedBusinessId}
+              style={styles.submitButton}
+            >
               {saving ? 'Saving Sale...' : 'Record Sale'}
             </button>
           </form>
@@ -575,8 +651,10 @@ export default function SalesPage() {
           {message && <p style={styles.success}>{message}</p>}
           {error && <p style={styles.error}>{error}</p>}
 
-          {loading ? (
+          {loading || businessLoading ? (
             <p style={styles.emptyText}>Loading sales...</p>
+          ) : !selectedBusinessId ? (
+            <p style={styles.emptyText}>Select a business to view its sales.</p>
           ) : sales.length === 0 ? (
             <p style={styles.emptyText}>No sales recorded yet. Create your first sale above.</p>
           ) : (

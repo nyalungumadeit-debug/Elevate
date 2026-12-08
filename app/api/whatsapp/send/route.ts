@@ -84,7 +84,9 @@ export async function POST(request: NextRequest) {
       message.trim().length > 4096
     ) {
       return NextResponse.json(
-        { error: 'Please provide a valid conversation and message. Messages cannot exceed 4096 characters.' },
+        {
+          error: 'Please provide a valid conversation and message. Messages cannot exceed 4096 characters.',
+        },
         { status: 400 }
       )
     }
@@ -98,12 +100,70 @@ export async function POST(request: NextRequest) {
       },
     })
 
+    // Verify the user's membership in the selected business.
+    const requestedBusinessId = request.headers
+      .get('x-business-id')
+      ?.trim()
+
+    const { data: memberships, error: membershipError } = await admin
+      .from('business_members')
+      .select('business_id')
+      .eq('user_id', authData.user.id)
+
+    if (membershipError) {
+      console.error('Business membership lookup error:', membershipError)
+
+      return NextResponse.json(
+        { error: 'Unable to verify business access.' },
+        { status: 500 }
+      )
+    }
+
+    if (!memberships || memberships.length === 0) {
+      return NextResponse.json(
+        { error: 'You do not belong to a business.' },
+        { status: 403 }
+      )
+    }
+
+    let businessId: string
+
+    if (requestedBusinessId) {
+      if (!isValidUuid(requestedBusinessId)) {
+        return NextResponse.json(
+          { error: 'Invalid business selection.' },
+          { status: 400 }
+        )
+      }
+
+      const isMember = memberships.some(
+        (membership) => membership.business_id === requestedBusinessId
+      )
+
+      if (!isMember) {
+        return NextResponse.json(
+          { error: 'You do not have access to this business.' },
+          { status: 403 }
+        )
+      }
+
+      businessId = requestedBusinessId
+    } else if (memberships.length === 1) {
+      businessId = memberships[0].business_id
+    } else {
+      return NextResponse.json(
+        { error: 'Please select a business before sending a message.' },
+        { status: 400 }
+      )
+    }
+
+    // Find the conversation only within the selected business.
     const { data: conversation, error: conversationError } =
       await admin
         .from('whatsapp_conversations')
-        .select('id, customer_phone')
+        .select('id, customer_phone, business_id')
         .eq('id', conversationId)
-        .eq('user_id', authData.user.id)
+        .eq('business_id', businessId)
         .maybeSingle()
 
     if (conversationError) {
@@ -117,11 +177,12 @@ export async function POST(request: NextRequest) {
 
     if (!conversation) {
       return NextResponse.json(
-        { error: 'Conversation not found.' },
+        { error: 'Conversation not found in the selected business.' },
         { status: 404 }
       )
     }
 
+    // WhatsApp credentials are currently shared environment settings.
     const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim()
     const accessToken = process.env.WHATSAPP_ACCESS_TOKEN?.trim()
 
@@ -164,8 +225,7 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // Hand the conversation over to a human.
-    // Both conversation ID and owner ID are checked.
+    // Hand the conversation over to a human within this business.
     const { data: updatedConversation, error: handoverError } =
       await admin
         .from('whatsapp_conversations')
@@ -174,7 +234,7 @@ export async function POST(request: NextRequest) {
           updated_at: new Date().toISOString(),
         })
         .eq('id', conversation.id)
-        .eq('user_id', authData.user.id)
+        .eq('business_id', businessId)
         .select('id')
         .maybeSingle()
 
@@ -189,11 +249,12 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // Save the successfully sent manual reply.
+    // Save the successfully sent manual reply to the same business.
     const { error: saveError } = await admin
       .from('whatsapp_messages')
       .insert({
         conversation_id: conversation.id,
+        business_id: businessId,
         direction: 'outgoing',
         message_text: cleanMessage,
         whatsapp_message_id: whatsappResult.messages?.[0]?.id ?? null,
@@ -246,6 +307,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
+      businessId,
       senderPhoneNumberId: phoneNumberId,
       senderDetails,
       senderDiagnosticError,

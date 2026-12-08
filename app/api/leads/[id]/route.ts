@@ -64,27 +64,79 @@ export async function PATCH(
       )
     }
 
-    // 1. Update the lead status
+    // Resolve the selected business.
+    let businessId = request.headers.get('x-business-id')
+
+    if (!businessId) {
+      const { data: memberships, error: membershipError } =
+        await supabase
+          .from('business_members')
+          .select('business_id')
+          .eq('user_id', authData.user.id)
+
+      if (membershipError) {
+        console.error('BUSINESS MEMBERSHIP ERROR:', membershipError.message)
+
+        return NextResponse.json(
+          { error: 'Unable to verify your business access.' },
+          { status: 500 }
+        )
+      }
+
+      if (!memberships || memberships.length !== 1) {
+        return NextResponse.json(
+          { error: 'Please select a business before updating this lead.' },
+          { status: 400 }
+        )
+      }
+
+      businessId = memberships[0].business_id
+    }
+
+    // Verify that the signed-in user belongs to this business.
+    const { data: membership, error: membershipError } =
+      await supabase
+        .from('business_members')
+        .select('business_id')
+        .eq('business_id', businessId)
+        .eq('user_id', authData.user.id)
+        .maybeSingle()
+
+    if (membershipError || !membership) {
+      return NextResponse.json(
+        { error: 'You do not have access to this business.' },
+        { status: 403 }
+      )
+    }
+
+    // Update only a lead belonging to the selected business.
     const { data: lead, error } = await supabase
       .from('leads')
       .update({ status })
       .eq('id', id)
-      .eq('user_id', authData.user.id)
+      .eq('business_id', businessId)
       .select(
-        'id, name, email, phone, enquiry, status, ai_response, created_at'
+        'id, name, email, phone, enquiry, status, ai_response, created_at, business_id'
       )
-      .single()
+      .maybeSingle()
 
     if (error) {
       console.error('LEAD STATUS UPDATE ERROR:', error.message)
 
       return NextResponse.json(
-        { error: error.message },
+        { error: 'Unable to update lead status.' },
         { status: 500 }
       )
     }
 
-    // 2. Resolve the follow-up when a lead is Converted or Lost
+    if (!lead) {
+      return NextResponse.json(
+        { error: 'Lead not found in the selected business.' },
+        { status: 404 }
+      )
+    }
+
+    // Resolve the follow-up when a lead is Converted or Lost.
     let followUpResolved = false
     let followUpError: string | null = null
 
@@ -100,23 +152,19 @@ export async function PATCH(
             updated_at: resolvedAt,
           })
           .eq('lead_id', id)
-          .eq('user_id', authData.user.id)
+          .eq('business_id', businessId)
           .neq('status', 'Resolved')
           .select('id')
           .maybeSingle()
 
       if (followUpUpdateError) {
         followUpError = followUpUpdateError.message
-        console.error(
-          'FOLLOW-UP RESOLUTION ERROR:',
-          followUpError
-        )
+        console.error('FOLLOW-UP RESOLUTION ERROR:', followUpError)
       } else {
         followUpResolved = Boolean(followUp)
       }
     }
 
-    // 3. Return the updated lead and follow-up result
     return NextResponse.json({
       message: 'Lead status updated successfully.',
       lead,

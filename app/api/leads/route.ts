@@ -42,7 +42,6 @@ async function getAuthenticatedUser(request: Request) {
   }
 
   const supabase = getSupabaseClient(token)
-
   const { data, error } = await supabase.auth.getUser(token)
 
   if (error || !data.user) {
@@ -62,6 +61,54 @@ async function getAuthenticatedUser(request: Request) {
   }
 }
 
+async function getSelectedBusiness(
+  request: Request,
+  supabase: ReturnType<typeof getSupabaseClient>,
+  userId: string
+) {
+  const requestedBusinessId = request.headers.get('x-business-id')
+
+  const { data: memberships, error } = await supabase
+    .from('business_members')
+    .select('business_id')
+    .eq('user_id', userId)
+
+  if (error) {
+    console.error('BUSINESS MEMBERSHIP ERROR:', error.message)
+    return { businessId: null, error: 'Unable to verify business access.', status: 500 }
+  }
+
+  if (!memberships?.length) {
+    return { businessId: null, error: 'You do not belong to a business.', status: 403 }
+  }
+
+  if (requestedBusinessId) {
+    const hasAccess = memberships.some(
+      membership => membership.business_id === requestedBusinessId
+    )
+
+    if (!hasAccess) {
+      return { businessId: null, error: 'You do not have access to the selected business.', status: 403 }
+    }
+
+    return { businessId: requestedBusinessId, error: null, status: 200 }
+  }
+
+  if (memberships.length !== 1) {
+    return {
+      businessId: null,
+      error: 'Please select a business before continuing.',
+      status: 400,
+    }
+  }
+
+  return {
+    businessId: memberships[0].business_id,
+    error: null,
+    status: 200,
+  }
+}
+
 export async function GET(request: Request) {
   try {
     const auth = await getAuthenticatedUser(request)
@@ -73,13 +120,26 @@ export async function GET(request: Request) {
       )
     }
 
+    const selectedBusiness = await getSelectedBusiness(
+      request,
+      auth.supabase,
+      auth.user.id
+    )
+
+    if (selectedBusiness.error || !selectedBusiness.businessId) {
+      return NextResponse.json(
+        { error: selectedBusiness.error },
+        { status: selectedBusiness.status }
+      )
+    }
+
     const { data: leads, count, error } = await auth.supabase
       .from('leads')
       .select(
-        'id, name, email, phone, enquiry, status, ai_response, created_at',
+        'id, name, email, phone, enquiry, status, ai_response, created_at, business_id',
         { count: 'exact' }
       )
-      .eq('user_id', auth.user.id)
+      .eq('business_id', selectedBusiness.businessId)
       .order('created_at', { ascending: false })
 
     if (error) {
@@ -110,6 +170,7 @@ async function processLeadInBackground(
   lead: {
     id: string
     user_id: string
+    business_id: string
     name: string
     email: string
     phone: string
@@ -149,7 +210,7 @@ async function processLeadInBackground(
       .from('leads')
       .update({ ai_response: aiResponse })
       .eq('id', lead.id)
-      .eq('user_id', lead.user_id)
+      .eq('business_id', lead.business_id)
 
     if (updateError) {
       throw new Error(
@@ -302,12 +363,7 @@ export async function POST(request: Request) {
     const cleanPhone = phone.trim()
     const cleanEnquiry = enquiry.trim()
 
-    if (
-      !cleanName ||
-      !cleanEmail ||
-      !cleanPhone ||
-      !cleanEnquiry
-    ) {
+    if (!cleanName || !cleanEmail || !cleanPhone || !cleanEnquiry) {
       return NextResponse.json(
         { error: 'All lead fields are required.' },
         { status: 400 }
@@ -347,6 +403,21 @@ export async function POST(request: Request) {
     const userId = auth.user.id
     const supabase = auth.supabase
 
+    const selectedBusiness = await getSelectedBusiness(
+      request,
+      supabase,
+      userId
+    )
+
+    if (selectedBusiness.error || !selectedBusiness.businessId) {
+      return NextResponse.json(
+        { error: selectedBusiness.error },
+        { status: selectedBusiness.status }
+      )
+    }
+
+    const businessId = selectedBusiness.businessId
+
     const { data: lead, error: insertError } = await supabase
       .from('leads')
       .insert([{
@@ -356,9 +427,10 @@ export async function POST(request: Request) {
         enquiry: cleanEnquiry,
         ai_response: null,
         user_id: userId,
+        business_id: businessId,
       }])
       .select(
-        'id, name, email, phone, enquiry, status, ai_response, created_at'
+        'id, name, email, phone, enquiry, status, ai_response, created_at, business_id'
       )
       .single()
 
@@ -374,6 +446,7 @@ export async function POST(request: Request) {
     const backgroundLead = {
       ...lead,
       user_id: userId,
+      business_id: businessId,
     }
 
     after(async () => {
@@ -381,6 +454,7 @@ export async function POST(request: Request) {
         .from('lead_follow_ups')
         .insert([{
           user_id: userId,
+          business_id: businessId,
           lead_id: lead.id,
           status: 'Pending',
         }])

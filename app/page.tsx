@@ -4,6 +4,7 @@ import Sidebar from './components/Sidebar'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { supabase } from './supabase'
+import { useBusiness } from './components/BusinessContextProvider'
 
 const features = [
   {
@@ -47,6 +48,8 @@ const features = [
 ]
 
 export default function Dashboard() {
+  const { selectedBusinessId, loading: businessLoading } = useBusiness()
+
   const [totalLeads, setTotalLeads] = useState<number | null>(null)
   const [qualifiedLeads, setQualifiedLeads] = useState<number | null>(null)
   const [totalAppointments, setTotalAppointments] = useState<number | null>(null)
@@ -62,6 +65,11 @@ export default function Dashboard() {
     let active = true
 
     async function loadDashboard() {
+      if (businessLoading || !selectedBusinessId) {
+        setIsLoading(businessLoading)
+        return
+      }
+
       try {
         setIsLoading(true)
 
@@ -74,9 +82,9 @@ export default function Dashboard() {
           return
         }
 
-        const accessToken = data.session.access_token
         const headers = {
-          Authorization: `Bearer ${accessToken}`,
+          Authorization: `Bearer ${data.session.access_token}`,
+          'x-business-id': selectedBusinessId,
         }
 
         const response = await fetch('/api/leads', { headers })
@@ -173,12 +181,12 @@ export default function Dashboard() {
       }
     }
 
-    loadDashboard()
+    void loadDashboard()
 
     return () => {
       active = false
     }
-  }, [])
+  }, [selectedBusinessId, businessLoading])
 
   const formatCurrency = (amount: number | null) => {
     if (amount === null) return isLoading ? 'Loading...' : '—'

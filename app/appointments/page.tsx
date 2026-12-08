@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import type { FormEvent, CSSProperties } from 'react'
 import Link from 'next/link'
 import { supabase } from '../supabase'
+import { useBusiness } from '../components/BusinessContextProvider'
 
 type Appointment = {
   id: string
@@ -54,6 +55,11 @@ async function getValidAccessToken(): Promise<string> {
 }
 
 export default function AppointmentsPage() {
+  const {
+    selectedBusinessId,
+    loading: businessLoading,
+  } = useBusiness()
+
   const [customerName, setCustomerName] = useState('')
   const [customerEmail, setCustomerEmail] = useState('')
   const [customerPhone, setCustomerPhone] = useState('')
@@ -72,14 +78,32 @@ export default function AppointmentsPage() {
     useState<string | null>(null)
 
   useEffect(() => {
+    let active = true
+
     async function loadAppointments() {
+      if (businessLoading) return
+
+      if (!selectedBusinessId) {
+        setAppointments([])
+        setError('No business selected. Please select a business first.')
+        setLoadingAppointments(false)
+        return
+      }
+
+      setLoadingAppointments(true)
+      setAppointments([])
+      setError('')
+      setStatusError('')
+
       try {
         const accessToken = await getValidAccessToken()
 
         const response = await fetch('/api/appointments', {
           headers: {
             Authorization: `Bearer ${accessToken}`,
+            'x-business-id': selectedBusinessId,
           },
+          cache: 'no-store',
         })
 
         const result = await response.json()
@@ -88,40 +112,53 @@ export default function AppointmentsPage() {
           throw new Error(result.error || 'Unable to load appointments.')
         }
 
-        setAppointments(result.appointments ?? [])
+        if (active) {
+          setAppointments(result.appointments ?? [])
+        }
       } catch (err) {
-        setError(
-          err instanceof Error
-            ? err.message
-            : 'Unable to load appointments.'
-        )
+        if (active) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : 'Unable to load appointments.'
+          )
+        }
       } finally {
-        setLoadingAppointments(false)
+        if (active) {
+          setLoadingAppointments(false)
+        }
       }
     }
 
     loadAppointments()
-  }, [])
+
+    return () => {
+      active = false
+    }
+  }, [selectedBusinessId, businessLoading])
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setMessage('')
     setError('')
+
+    if (businessLoading || !selectedBusinessId) {
+      setError('Please select a business before creating an appointment.')
+      return
+    }
+
     setLoading(true)
 
     try {
-      const { data, error: sessionError } =
-        await supabase.auth.getSession()
-
-      if (sessionError || !data.session) {
-        throw new Error('Please sign in before saving an appointment.')
-      }
+      const businessId = selectedBusinessId
+      const accessToken = await getValidAccessToken()
 
       const response = await fetch('/api/appointments', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${data.session.access_token}`,
+          Authorization: `Bearer ${accessToken}`,
+          'x-business-id': businessId,
         },
         body: JSON.stringify({
           customer_name: customerName,
@@ -140,13 +177,15 @@ export default function AppointmentsPage() {
         throw new Error(result.error || 'Unable to save appointment.')
       }
 
-      setAppointments((current) =>
-        [...current, result.appointment].sort((a, b) => {
-          const first = `${a.appointment_date} ${a.appointment_time}`
-          const second = `${b.appointment_date} ${b.appointment_time}`
-          return first.localeCompare(second)
-        })
-      )
+      if (selectedBusinessId === businessId) {
+        setAppointments((current) =>
+          [...current, result.appointment].sort((a, b) => {
+            const first = `${a.appointment_date} ${a.appointment_time}`
+            const second = `${b.appointment_date} ${b.appointment_time}`
+            return first.localeCompare(second)
+          })
+        )
+      }
 
       setCustomerName('')
       setCustomerEmail('')
@@ -174,15 +213,17 @@ export default function AppointmentsPage() {
   ) {
     setStatusError('')
     setMessage('')
+
+    if (businessLoading || !selectedBusinessId) {
+      setStatusError('Please select a business before updating an appointment.')
+      return
+    }
+
     setUpdatingAppointmentId(appointmentId)
 
     try {
-      const { data, error: sessionError } =
-        await supabase.auth.getSession()
-
-      if (sessionError || !data.session) {
-        throw new Error('Please sign in before updating an appointment.')
-      }
+      const businessId = selectedBusinessId
+      const accessToken = await getValidAccessToken()
 
       const response = await fetch(
         `/api/appointments/${appointmentId}`,
@@ -190,7 +231,8 @@ export default function AppointmentsPage() {
           method: 'PATCH',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${data.session.access_token}`,
+            Authorization: `Bearer ${accessToken}`,
+            'x-business-id': businessId,
           },
           body: JSON.stringify({ status: newStatus }),
         }
@@ -204,13 +246,15 @@ export default function AppointmentsPage() {
         )
       }
 
-      setAppointments((current) =>
-        current.map((appointment) =>
-          appointment.id === appointmentId
-            ? result.appointment
-            : appointment
+      if (selectedBusinessId === businessId) {
+        setAppointments((current) =>
+          current.map((appointment) =>
+            appointment.id === appointmentId
+              ? result.appointment
+              : appointment
+          )
         )
-      )
+      }
 
       setMessage('Appointment status updated successfully.')
     } catch (err) {
@@ -386,10 +430,10 @@ export default function AppointmentsPage() {
 
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || businessLoading || !selectedBusinessId}
               style={{
                 ...styles.submitButton,
-                opacity: loading ? 0.7 : 1,
+                opacity: loading || businessLoading ? 0.7 : 1,
               }}
             >
               {loading ? 'Saving Appointment...' : 'Create Appointment'}

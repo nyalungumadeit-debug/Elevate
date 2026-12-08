@@ -28,8 +28,8 @@ async function authenticate(request: Request) {
   if (!authorization?.startsWith('Bearer ')) {
     return {
       error: 'Please sign in.',
-      status: 401,
-    } as const
+      status: 401 as const,
+    }
   }
 
   const token = authorization.slice(7).trim()
@@ -37,8 +37,8 @@ async function authenticate(request: Request) {
   if (!token) {
     return {
       error: 'Please sign in.',
-      status: 401,
-    } as const
+      status: 401 as const,
+    }
   }
 
   const supabase = getSupabaseClient(token)
@@ -48,17 +48,65 @@ async function authenticate(request: Request) {
   if (error || !data.user) {
     return {
       error: 'Authentication failed.',
-      status: 401,
-    } as const
+      status: 401 as const,
+    }
   }
 
   return {
     supabase,
     user: data.user,
-  } as const
+  }
 }
 
-// GET: Retrieve all follow-ups belonging to the signed-in user.
+async function getSelectedBusiness(
+  request: Request,
+  supabase: ReturnType<typeof getSupabaseClient>,
+  userId: string
+) {
+  const requestedBusinessId = request.headers.get('x-business-id')
+
+  const { data: memberships, error } = await supabase
+    .from('business_members')
+    .select('business_id')
+    .eq('user_id', userId)
+
+  if (error || !memberships?.length) {
+    return {
+      error: 'No business membership found.',
+      status: 403 as const,
+    }
+  }
+
+  if (requestedBusinessId) {
+    const membership = memberships.find(
+      item => item.business_id === requestedBusinessId
+    )
+
+    if (!membership) {
+      return {
+        error: 'You do not have access to this business.',
+        status: 403 as const,
+      }
+    }
+
+    return {
+      businessId: membership.business_id,
+    }
+  }
+
+  if (memberships.length === 1) {
+    return {
+      businessId: memberships[0].business_id,
+    }
+  }
+
+  return {
+    error: 'Please select a business before continuing.',
+    status: 400 as const,
+  }
+}
+
+// GET: Retrieve follow-ups belonging to the selected business.
 export async function GET(request: Request) {
   try {
     const auth = await authenticate(request)
@@ -70,11 +118,25 @@ export async function GET(request: Request) {
       )
     }
 
+    const selected = await getSelectedBusiness(
+      request,
+      auth.supabase,
+      auth.user.id
+    )
+
+    if ('error' in selected) {
+      return NextResponse.json(
+        { error: selected.error },
+        { status: selected.status }
+      )
+    }
+
     const { data, error } = await auth.supabase
       .from('lead_follow_ups')
       .select(`
         id,
         user_id,
+        business_id,
         lead_id,
         status,
         due_at,
@@ -93,7 +155,7 @@ export async function GET(request: Request) {
           created_at
         )
       `)
-      .eq('user_id', auth.user.id)
+      .eq('business_id', selected.businessId)
       .order('due_at', { ascending: true })
 
     if (error) {
@@ -135,7 +197,7 @@ export async function GET(request: Request) {
   }
 }
 
-// PATCH: Update a follow-up's status.
+// PATCH: Update a follow-up belonging to the selected business.
 export async function PATCH(request: Request) {
   try {
     const auth = await authenticate(request)
@@ -144,6 +206,19 @@ export async function PATCH(request: Request) {
       return NextResponse.json(
         { error: auth.error },
         { status: auth.status }
+      )
+    }
+
+    const selected = await getSelectedBusiness(
+      request,
+      auth.supabase,
+      auth.user.id
+    )
+
+    if ('error' in selected) {
+      return NextResponse.json(
+        { error: selected.error },
+        { status: selected.status }
       )
     }
 
@@ -216,7 +291,7 @@ export async function PATCH(request: Request) {
       .from('lead_follow_ups')
       .update(updateData)
       .eq('id', id)
-      .eq('user_id', auth.user.id)
+      .eq('business_id', selected.businessId)
       .select('*')
       .maybeSingle()
 

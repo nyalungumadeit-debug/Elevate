@@ -1,9 +1,10 @@
 ﻿'use client'
 
 import Sidebar from '../components/Sidebar'
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import type { CSSProperties, KeyboardEvent } from 'react'
 import { supabase } from '../supabase'
+import { useBusiness } from '../components/BusinessContextProvider'
 
 type Message = {
   id: string
@@ -32,6 +33,9 @@ function formatDate(date: string) {
 }
 
 export default function ConversationsPage() {
+  const { selectedBusinessId, loading: businessLoading } = useBusiness()
+  const activeBusinessId = useRef('')
+
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [messages, setMessages] = useState<Message[]>([])
   const [selectedId, setSelectedId] = useState('')
@@ -45,7 +49,7 @@ export default function ConversationsPage() {
   const [resuming, setResuming] = useState(false)
   const [notice, setNotice] = useState('')
 
-  const loadConversations = useCallback(async () => {
+  const loadConversations = useCallback(async (businessId: string) => {
     try {
       setError('')
 
@@ -59,6 +63,7 @@ export default function ConversationsPage() {
       const response = await fetch('/api/conversations', {
         headers: {
           Authorization: `Bearer ${data.session.access_token}`,
+          'x-business-id': businessId,
         },
         cache: 'no-store',
       })
@@ -68,6 +73,8 @@ export default function ConversationsPage() {
       if (!response.ok) {
         throw new Error(result.error || 'Unable to load conversations.')
       }
+
+      if (activeBusinessId.current !== businessId) return
 
       const loaded: Conversation[] = result.conversations ?? []
       setConversations(loaded)
@@ -83,17 +90,27 @@ export default function ConversationsPage() {
         setMessages([])
       }
     } catch (err) {
+      if (activeBusinessId.current !== businessId) return
+
       setError(
         err instanceof Error ? err.message : 'Unable to load conversations.'
       )
+      setConversations([])
+      setSelectedId('')
+      setMessages([])
     } finally {
-      setLoading(false)
-      setRefreshing(false)
+      if (activeBusinessId.current === businessId) {
+        setLoading(false)
+        setRefreshing(false)
+      }
     }
   }, [])
 
-  const loadMessages = useCallback(async (conversationId: string) => {
-    if (!conversationId) return
+  const loadMessages = useCallback(async (
+    conversationId: string,
+    businessId: string
+  ) => {
+    if (!conversationId || !businessId) return
 
     setMessageLoading(true)
 
@@ -110,6 +127,7 @@ export default function ConversationsPage() {
         {
           headers: {
             Authorization: `Bearer ${data.session.access_token}`,
+            'x-business-id': businessId,
           },
           cache: 'no-store',
         }
@@ -121,40 +139,88 @@ export default function ConversationsPage() {
         throw new Error(result.error || 'Unable to load messages.')
       }
 
+      if (activeBusinessId.current !== businessId) return
+
       setMessages(result.messages ?? [])
     } catch (err) {
+      if (activeBusinessId.current !== businessId) return
+
       setError(
         err instanceof Error ? err.message : 'Unable to load messages.'
       )
       setMessages([])
     } finally {
-      setMessageLoading(false)
+      if (activeBusinessId.current === businessId) {
+        setMessageLoading(false)
+      }
     }
   }, [])
 
   useEffect(() => {
-    loadConversations()
-  }, [loadConversations])
+    activeBusinessId.current = selectedBusinessId || ''
+
+    if (businessLoading) return
+
+    if (!selectedBusinessId) {
+      setConversations([])
+      setMessages([])
+      setSelectedId('')
+      setLoading(false)
+      setMessageLoading(false)
+      setError('Select a business to view its conversations.')
+      return
+    }
+
+    setConversations([])
+    setMessages([])
+    setSelectedId('')
+    setLoading(true)
+    setMessageLoading(false)
+    setError('')
+    setNotice('')
+    setMessageDraft('')
+    setMobileView('list')
+
+    void loadConversations(selectedBusinessId)
+  }, [selectedBusinessId, businessLoading, loadConversations])
 
   useEffect(() => {
-    if (selectedId) {
-      loadMessages(selectedId)
+    if (!selectedId || !selectedBusinessId || businessLoading) {
+      setMessages([])
+      return
     }
-  }, [selectedId, loadMessages])
+
+    void loadMessages(selectedId, selectedBusinessId)
+  }, [
+    selectedId,
+    selectedBusinessId,
+    businessLoading,
+    loadMessages,
+  ])
 
   async function handleRefresh() {
-    setRefreshing(true)
-    await loadConversations()
+    if (!selectedBusinessId) return
 
-    if (selectedId) {
-      await loadMessages(selectedId)
+    const businessId = selectedBusinessId
+    setRefreshing(true)
+
+    await loadConversations(businessId)
+
+    if (
+      selectedId &&
+      activeBusinessId.current === businessId
+    ) {
+      await loadMessages(selectedId, businessId)
     }
   }
 
   async function handleSendMessage() {
     const message = messageDraft.trim()
+    const businessId = selectedBusinessId
 
-    if (!message || !selectedId || sending) return
+    if (!message || !selectedId || !businessId || sending) return
+
+    const conversationId = selectedId
 
     setSending(true)
     setError('')
@@ -173,9 +239,10 @@ export default function ConversationsPage() {
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${data.session.access_token}`,
+          'x-business-id': businessId,
         },
         body: JSON.stringify({
-          conversationId: selectedId,
+          conversationId,
           message,
         }),
       })
@@ -186,12 +253,16 @@ export default function ConversationsPage() {
         throw new Error(result.error || 'Unable to send message.')
       }
 
+      if (activeBusinessId.current !== businessId) return
+
       setMessageDraft('')
       setNotice('Message sent. AI is now paused for this conversation.')
 
-      await loadMessages(selectedId)
-      await loadConversations()
+      await loadMessages(conversationId, businessId)
+      await loadConversations(businessId)
     } catch (err) {
+      if (activeBusinessId.current !== businessId) return
+
       setError(
         err instanceof Error ? err.message : 'Unable to send message.'
       )
@@ -201,7 +272,10 @@ export default function ConversationsPage() {
   }
 
   async function handleResumeAI() {
-    if (!selectedId || resuming) return
+    const businessId = selectedBusinessId
+    const conversationId = selectedId
+
+    if (!businessId || !conversationId || resuming) return
 
     setResuming(true)
     setError('')
@@ -220,9 +294,10 @@ export default function ConversationsPage() {
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${data.session.access_token}`,
+          'x-business-id': businessId,
         },
         body: JSON.stringify({
-          conversationId: selectedId,
+          conversationId,
           action: 'resume_ai',
         }),
       })
@@ -233,12 +308,16 @@ export default function ConversationsPage() {
         throw new Error(result.error || 'Unable to resume AI.')
       }
 
-      await loadConversations()
+      if (activeBusinessId.current !== businessId) return
+
+      await loadConversations(businessId)
 
       setNotice(
         'AI has been resumed. NexaFlow will handle future incoming messages automatically.'
       )
     } catch (err) {
+      if (activeBusinessId.current !== businessId) return
+
       setError(
         err instanceof Error ? err.message : 'Unable to resume AI.'
       )
@@ -252,7 +331,7 @@ export default function ConversationsPage() {
   ) {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
-      handleSendMessage()
+      void handleSendMessage()
     }
   }
 
@@ -280,8 +359,8 @@ export default function ConversationsPage() {
 
           <button
             type="button"
-            onClick={handleRefresh}
-            disabled={refreshing || loading}
+            onClick={() => void handleRefresh()}
+            disabled={refreshing || loading || !selectedBusinessId}
             style={styles.refreshButton}
           >
             {refreshing ? 'Refreshing...' : '↻ Refresh'}
@@ -340,7 +419,7 @@ export default function ConversationsPage() {
               <span style={styles.countBadge}>{conversations.length}</span>
             </div>
 
-            {loading ? (
+            {loading || businessLoading ? (
               <p style={styles.emptyText}>Loading conversations...</p>
             ) : conversations.length === 0 ? (
               <p style={styles.emptyText}>
@@ -438,7 +517,7 @@ export default function ConversationsPage() {
                     {selectedConversation.handling_mode === 'human' && (
                       <button
                         type="button"
-                        onClick={handleResumeAI}
+                        onClick={() => void handleResumeAI()}
                         disabled={resuming}
                         style={{
                           ...styles.resumeButton,
@@ -516,7 +595,7 @@ export default function ConversationsPage() {
 
                     <button
                       type="button"
-                      onClick={handleSendMessage}
+                      onClick={() => void handleSendMessage()}
                       disabled={!messageDraft.trim() || sending}
                       style={{
                         ...styles.sendButton,
@@ -619,44 +698,6 @@ const styles: Record<string, CSSProperties> = {
     background: '#080d19',
     color: '#ffffff',
     fontFamily: 'Arial, sans-serif',
-  },
-  sidebar: {
-    width: '240px',
-    flexShrink: 0,
-    background: '#0d1525',
-    borderRight: '1px solid #1d293d',
-    padding: '30px 20px',
-    boxSizing: 'border-box',
-  },
-  logo: {
-    fontSize: '23px',
-    margin: '0 0 50px',
-  },
-  logoAI: {
-    color: '#3985ff',
-  },
-  menuLabel: {
-    color: '#71819b',
-    fontSize: '11px',
-    letterSpacing: '1.5px',
-    marginBottom: '15px',
-  },
-  navLink: {
-    display: 'block',
-    color: '#aab6c9',
-    textDecoration: 'none',
-    padding: '13px',
-    borderRadius: '8px',
-    marginBottom: '8px',
-  },
-  activeLink: {
-    display: 'block',
-    color: '#ffffff',
-    background: '#1d3760',
-    textDecoration: 'none',
-    padding: '13px',
-    borderRadius: '8px',
-    marginBottom: '8px',
   },
   content: {
     flex: 1,
