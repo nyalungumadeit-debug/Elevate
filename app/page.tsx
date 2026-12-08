@@ -65,11 +65,6 @@ export default function Dashboard() {
     let active = true
 
     async function loadDashboard() {
-      if (businessLoading || !selectedBusinessId) {
-        setIsLoading(businessLoading)
-        return
-      }
-
       try {
         setIsLoading(true)
 
@@ -79,6 +74,11 @@ export default function Dashboard() {
 
         if (!data.session) {
           window.location.replace('/login')
+          return
+        }
+
+        if (businessLoading || !selectedBusinessId) {
+          setIsLoading(businessLoading)
           return
         }
 

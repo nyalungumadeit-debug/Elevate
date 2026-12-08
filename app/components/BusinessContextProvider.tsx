@@ -49,6 +49,20 @@ export function BusinessProvider({ children }: { children: ReactNode }) {
 
     try {
       const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession()
+
+      if (sessionError) throw sessionError
+
+      if (!session) {
+        setBusinesses([])
+        setSelectedBusinessIdState('')
+        localStorage.removeItem('nexaflow-business-id')
+        return
+      }
+
+      const {
         data: { user },
         error: authError,
       } = await supabase.auth.getUser()
@@ -58,6 +72,7 @@ export function BusinessProvider({ children }: { children: ReactNode }) {
       if (!user) {
         setBusinesses([])
         setSelectedBusinessIdState('')
+        localStorage.removeItem('nexaflow-business-id')
         return
       }
 
@@ -104,8 +119,10 @@ export function BusinessProvider({ children }: { children: ReactNode }) {
 
       if (savedBusinessExists && savedId) {
         setSelectedBusinessIdState(savedId)
-      } else {
+      } else if (result.length > 0) {
         setSelectedBusinessId(result[0].id)
+      } else {
+        setSelectedBusinessIdState('')
       }
     } catch (err) {
       console.error('Business loading error:', err)
