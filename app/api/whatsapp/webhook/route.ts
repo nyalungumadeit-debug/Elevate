@@ -102,7 +102,15 @@ export async function POST(request: Request) {
     }
 
     const businessId = memberships[0].business_id
-
+console.log('WEBHOOK PAYLOAD SUMMARY:', JSON.stringify(
+  (data.entry ?? []).flatMap((entry: any) =>
+    (entry.changes ?? []).map((change: any) => ({
+      field: change.field,
+      messageCount: change.value?.messages?.length ?? 0,
+      statusCount: change.value?.statuses?.length ?? 0,
+    }))
+  )
+))
     console.log('WHATSAPP WEBHOOK DIAGNOSTIC:', {
       object: data.object,
       entries: data.entry?.length ?? 0,
@@ -263,7 +271,7 @@ export async function POST(request: Request) {
 
             // 4. Generate a reply using conversation history.
             const completion = await openai.responses.create({
-              model: 'gpt-6',
+              model: 'gpt-6-luna',
               instructions:
                 'You are NexaFlow AI, a professional customer service assistant. Use the conversation history to remember what the customer has already said and maintain context. Respond naturally and conversationally. Avoid asking questions the customer has already answered. Keep replies concise. Never invent prices, promises, availability or business policies. If information is missing, ask one relevant follow-up question.',
               input: transcript,
