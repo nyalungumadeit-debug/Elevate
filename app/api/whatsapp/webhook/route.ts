@@ -270,6 +270,7 @@ console.log('WEBHOOK PAYLOAD SUMMARY:', JSON.stringify(
               .join('\n')
 
             // 4. Generate a reply using conversation history.
+            const aiStartTime = Date.now()
             const completion = await openai.responses.create({
               model: 'gpt-6-luna',
               instructions:

@@ -87,31 +87,18 @@ export default function Dashboard() {
           'x-business-id': selectedBusinessId,
         }
 
-        const response = await fetch('/api/leads', { headers })
-        const result = await response.json()
+        const [response, appointmentsResponse, salesResponse] =
+  await Promise.all([
+    fetch('/api/leads', { headers }),
+    fetch('/api/appointments', { headers }),
+    fetch('/api/sales', { headers }),
+  ])
 
-        if (!response.ok) {
-          throw new Error(result.error || 'Unable to load dashboard information.')
-        }
-
-        if (typeof result.totalLeads !== 'number' || !Array.isArray(result.leads)) {
-          throw new Error('The leads API returned an invalid response.')
-        }
-
-        const appointmentsResponse = await fetch('/api/appointments', { headers })
-        const appointmentsResult = await appointmentsResponse.json()
-
-        if (!appointmentsResponse.ok) {
-          throw new Error(appointmentsResult.error || 'Unable to load appointments.')
-        }
-
-        if (typeof appointmentsResult.totalAppointments !== 'number') {
-          throw new Error('The appointments API returned an invalid response.')
-        }
-
-        const salesResponse = await fetch('/api/sales', { headers })
-        const salesResult = await salesResponse.json()
-
+const [result, appointmentsResult, salesResult] = await Promise.all([
+  response.json(),
+  appointmentsResponse.json(),
+  salesResponse.json(),
+])
         if (!salesResponse.ok) {
           throw new Error(salesResult.error || 'Unable to load sales information.')
         }
