@@ -263,7 +263,7 @@ export async function POST(request: Request) {
 
             // 4. Generate a reply using conversation history.
             const completion = await openai.responses.create({
-              model: 'gpt-6-luna',
+              model: 'gpt-6',
               instructions:
                 'You are NexaFlow AI, a professional customer service assistant. Use the conversation history to remember what the customer has already said and maintain context. Respond naturally and conversationally. Avoid asking questions the customer has already answered. Keep replies concise. Never invent prices, promises, availability or business policies. If information is missing, ask one relevant follow-up question.',
               input: transcript,
