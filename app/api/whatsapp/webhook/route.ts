@@ -254,7 +254,7 @@ console.log('WEBHOOK PAYLOAD SUMMARY:', JSON.stringify(
               .eq('conversation_id', conversation.id)
               .eq('business_id', businessId)
               .order('created_at', { ascending: false })
-              .limit(20)
+              .limit(10)
 
             if (historyError) {
               throw new Error(
@@ -278,6 +278,7 @@ console.log('WEBHOOK PAYLOAD SUMMARY:', JSON.stringify(
               input: transcript,
               max_output_tokens: 300,
             })
+            console.log('AI GENERATION TIME:', Date.now() - aiStartTime, 'ms')
 
             const aiResponse = completion.output_text?.trim()
 
