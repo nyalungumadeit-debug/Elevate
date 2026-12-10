@@ -278,7 +278,16 @@ console.log('WEBHOOK PAYLOAD SUMMARY:', JSON.stringify(
               input: transcript,
               max_output_tokens: 300,
             })
-            console.log('AI GENERATION TIME:', Date.now() - aiStartTime, 'ms')
+            const aiDurationMs = Date.now() - aiStartTime
+console.log('AI GENERATION TIME:', aiDurationMs, 'ms')
+const aiTimingDiagnostic = supabase
+  .from('whatsapp_ai_diagnostics')
+  .insert({
+    business_id: businessId,
+    conversation_id: conversation.id,
+    stage: 'ai_generation_succeeded',
+    duration_ms: aiDurationMs,
+  })
 
             const aiResponse = completion.output_text?.trim()
 
