@@ -326,6 +326,7 @@ console.log(
             }
 
             // 6. Send the AI response to the customer.
+            const whatsappSendStart = Date.now()
             const whatsappResult = await fetch(
               `https://graph.facebook.com/v26.0/${phoneNumberId}/messages`,
               {
@@ -345,8 +346,26 @@ console.log(
                 }),
               }
             )
-            const { error: timingError } = await aiTimingDiagnostic
+            const whatsappSendDurationMs = Date.now() - whatsappSendStart
 
+console.log(
+  'WHATSAPP SEND TIME:',
+  whatsappSendDurationMs,
+  'ms'
+)
+            const { error: timingError } = await aiTimingDiagnostic
+const { error: whatsappTimingError } = await supabase
+  .from('whatsapp_ai_diagnostics')
+  .insert({
+    business_id: businessId,
+    conversation_id: conversation.id,
+    stage: 'whatsapp_send_succeeded',
+    duration_ms: whatsappSendDurationMs,
+  })
+
+if (whatsappTimingError) {
+  console.error('WHATSAPP TIMING SAVE ERROR:', whatsappTimingError.message)
+}
 if (timingError) {
   console.error('AI TIMING SAVE ERROR:', timingError.message)
 }
