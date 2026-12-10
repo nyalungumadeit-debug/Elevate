@@ -85,6 +85,12 @@ console.log(
   supabaseClientDurationMs,
   'ms'
 )
+const supabaseClientTimingDiagnostic = supabase
+  .from('whatsapp_ai_diagnostics')
+  .insert({
+    stage: 'supabase_client_creation',
+    duration_ms: supabaseClientDurationMs,
+  })
 
     // Resolve the business connected to the configured WhatsApp owner.
     // Until business-level WhatsApp integrations exist, this webhook
@@ -413,6 +419,15 @@ if (whatsappTimingError) {
 }
 if (timingError) {
   console.error('AI TIMING SAVE ERROR:', timingError.message)
+}
+const { error: supabaseClientTimingError } =
+  await supabaseClientTimingDiagnostic
+
+if (supabaseClientTimingError) {
+  console.error(
+    'SUPABASE CLIENT TIMING SAVE ERROR:',
+    supabaseClientTimingError.message
+  )
 }
 const { error: membershipTimingError } = await membershipTimingDiagnostic
 
