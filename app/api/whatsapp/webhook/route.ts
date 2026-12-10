@@ -345,6 +345,11 @@ console.log(
                 }),
               }
             )
+            const { error: timingError } = await aiTimingDiagnostic
+
+if (timingError) {
+  console.error('AI TIMING SAVE ERROR:', timingError.message)
+}
 
             const responseText = await whatsappResult.text()
 
