@@ -280,6 +280,21 @@ const historyTimingDiagnostic = supabase
                 `${item.direction === 'incoming' ? 'Customer' : 'NexaFlow AI'}: ${item.message_text}`
               )
               .join('\n')
+              const transcriptCharacters = transcript.length
+              const transcriptSizeDiagnostic = supabase
+  .from('whatsapp_ai_diagnostics')
+  .insert({
+    business_id: businessId,
+    conversation_id: conversation.id,
+    stage: 'transcript_size',
+    duration_ms: transcriptCharacters,
+  })
+
+console.log(
+  'AI TRANSCRIPT SIZE:',
+  transcriptCharacters,
+  'characters'
+)
 
             // 4. Generate a reply using conversation history.
             const aiStartTime = Date.now()
@@ -385,6 +400,11 @@ const { error: historyTimingError } = await historyTimingDiagnostic
 
 if (historyTimingError) {
   console.error('HISTORY TIMING SAVE ERROR:', historyTimingError.message)
+}
+const { error: transcriptSizeError } = await transcriptSizeDiagnostic
+
+if (transcriptSizeError) {
+  console.error('TRANSCRIPT SIZE SAVE ERROR:', transcriptSizeError.message)
 }
 
             const responseText = await whatsappResult.text()
