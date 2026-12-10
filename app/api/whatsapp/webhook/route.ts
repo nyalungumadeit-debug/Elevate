@@ -247,21 +247,33 @@ console.log('WEBHOOK PAYLOAD SUMMARY:', JSON.stringify(
               continue
             }
 
-            // 3. Retrieve this business conversation's last 20 messages.
-            const { data: history, error: historyError } = await supabase
-              .from('whatsapp_messages')
-              .select('direction, message_text')
-              .eq('conversation_id', conversation.id)
-              .eq('business_id', businessId)
-              .order('created_at', { ascending: false })
-              .limit(10)
+           // 3. Retrieve this business conversation's last 10 messages.
+const historyStartTime = Date.now()
 
-            if (historyError) {
-              throw new Error(
-                `Conversation history error: ${historyError.message}`
-              )
-            }
+const { data: history, error: historyError } = await supabase
+  .from('whatsapp_messages')
+  .select('direction, message_text')
+  .eq('conversation_id', conversation.id)
+  .eq('business_id', businessId)
+  .order('created_at', { ascending: false })
+  .limit(10)
 
+if (historyError) {
+  throw new Error(
+    `Conversation history error: ${historyError.message}`
+  )
+}
+
+const historyDurationMs = Date.now() - historyStartTime
+
+const historyTimingDiagnostic = supabase
+  .from('whatsapp_ai_diagnostics')
+  .insert({
+    business_id: businessId,
+    conversation_id: conversation.id,
+    stage: 'history_retrieval_succeeded',
+    duration_ms: historyDurationMs,
+  })
             const transcript = (history ?? [])
               .reverse()
               .map((item) =>
@@ -368,6 +380,11 @@ if (whatsappTimingError) {
 }
 if (timingError) {
   console.error('AI TIMING SAVE ERROR:', timingError.message)
+}
+const { error: historyTimingError } = await historyTimingDiagnostic
+
+if (historyTimingError) {
+  console.error('HISTORY TIMING SAVE ERROR:', historyTimingError.message)
 }
 
             const responseText = await whatsappResult.text()
