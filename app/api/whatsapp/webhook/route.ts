@@ -288,7 +288,10 @@ const aiTimingDiagnostic = supabase
     stage: 'ai_generation_succeeded',
     duration_ms: aiDurationMs,
   })
-
+console.log(
+  'OPENAI RESPONSE DIAGNOSTIC:',
+  JSON.stringify(completion)
+)
             const aiResponse = completion.output_text?.trim()
 
             if (!aiResponse) {
