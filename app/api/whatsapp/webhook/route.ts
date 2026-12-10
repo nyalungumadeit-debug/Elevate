@@ -295,8 +295,10 @@ console.log(
             const aiResponse = completion.output_text?.trim()
 
             if (!aiResponse) {
-              throw new Error('OpenAI returned an empty response.')
-            }
+  throw new Error(
+    `OpenAI returned an empty response. Response: ${JSON.stringify(completion)}`
+  )
+}
 
             console.log('WHATSAPP AI RESPONSE GENERATED.')
 
