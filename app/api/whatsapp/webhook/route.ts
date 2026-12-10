@@ -81,6 +81,7 @@ export async function POST(request: Request) {
     // Resolve the business connected to the configured WhatsApp owner.
     // Until business-level WhatsApp integrations exist, this webhook
     // supports exactly one business for this configured WhatsApp account.
+    const membershipLookupStart = Date.now()
     const { data: memberships, error: membershipError } = await supabase
       .from('business_members')
       .select('business_id')
@@ -102,6 +103,15 @@ export async function POST(request: Request) {
     }
 
     const businessId = memberships[0].business_id
+    const membershipLookupDurationMs = Date.now() - membershipLookupStart
+
+const membershipTimingDiagnostic = supabase
+  .from('whatsapp_ai_diagnostics')
+  .insert({
+    business_id: businessId,
+    stage: 'business_lookup_succeeded',
+    duration_ms: membershipLookupDurationMs,
+  })
 console.log('WEBHOOK PAYLOAD SUMMARY:', JSON.stringify(
   (data.entry ?? []).flatMap((entry: any) =>
     (entry.changes ?? []).map((change: any) => ({
@@ -395,6 +405,14 @@ if (whatsappTimingError) {
 }
 if (timingError) {
   console.error('AI TIMING SAVE ERROR:', timingError.message)
+}
+const { error: membershipTimingError } = await membershipTimingDiagnostic
+
+if (membershipTimingError) {
+  console.error(
+    'BUSINESS LOOKUP TIMING SAVE ERROR:',
+    membershipTimingError.message
+  )
 }
 const { error: historyTimingError } = await historyTimingDiagnostic
 
