@@ -382,14 +382,22 @@ console.log('WEBHOOK PAYLOAD SUMMARY:', JSON.stringify(
 
             console.log('WHATSAPP AI REPLY SENT:', outgoingMessageId)
             console.log('WHATSAPP CONVERSATION MEMORY SAVED.')
-          } catch (error) {
-            console.error(
-              'WHATSAPP AI REPLY ERROR:',
-              error instanceof Error ? error.message : error
-            )
+         } catch (error) {
+  const errorMessage =
+    error instanceof Error ? error.message : String(error)
 
-            throw error
-          }
+  console.error('WHATSAPP AI REPLY ERROR:', errorMessage)
+
+  await supabase
+    .from('whatsapp_ai_diagnostics')
+    .insert({
+      business_id: businessId,
+      stage: 'automatic_reply',
+      error_message: errorMessage,
+    })
+
+  throw error
+}
         }
       }
     }
