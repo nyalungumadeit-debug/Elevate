@@ -70,13 +70,21 @@ export async function POST(request: Request) {
       timeout: 60000,
       maxRetries: 1,
     })
-
+const supabaseClientStart = Date.now()
     const supabase = createClient(supabaseUrl, supabaseSecret, {
       auth: {
         autoRefreshToken: false,
         persistSession: false,
       },
     })
+    const supabaseClientDurationMs =
+  Date.now() - supabaseClientStart
+
+console.log(
+  'SUPABASE CLIENT CREATION TIME:',
+  supabaseClientDurationMs,
+  'ms'
+)
 
     // Resolve the business connected to the configured WhatsApp owner.
     // Until business-level WhatsApp integrations exist, this webhook
