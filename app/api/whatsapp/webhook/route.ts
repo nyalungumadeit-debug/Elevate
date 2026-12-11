@@ -46,12 +46,31 @@ export async function POST(request: Request) {
 
     const data = JSON.parse(body)
 
+    // Skip status notifications and unsupported events.
+    const hasIncomingMessages = (data.entry ?? []).some(
+      (entry: any) =>
+        (entry.changes ?? []).some(
+          (change: any) =>
+            Array.isArray(change.value?.messages) &&
+            change.value.messages.length > 0
+        )
+    )
+
+    if (!hasIncomingMessages) {
+      return Response.json({
+        success: true,
+        skipped: 'no_incoming_messages',
+      })
+    }
+
     const apiKey = process.env.OPENAI_API_KEY?.trim()
     const accessToken = process.env.WHATSAPP_ACCESS_TOKEN?.trim()
     const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim()
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim()
     const supabaseSecret = process.env.SUPABASE_SECRET_KEY?.trim()
     const userId = process.env.NEXAFLOW_TEST_USER_ID?.trim()
+    const businessId =
+      process.env.NEXAFLOW_WHATSAPP_BUSINESS_ID?.trim()
 
     if (
       !apiKey ||
@@ -59,7 +78,8 @@ export async function POST(request: Request) {
       !phoneNumberId ||
       !supabaseUrl ||
       !supabaseSecret ||
-      !userId
+      !userId ||
+      !businessId
     ) {
       console.error('WhatsApp or Supabase configuration is incomplete.')
       return new Response('Server configuration error', { status: 500 })
@@ -70,96 +90,29 @@ export async function POST(request: Request) {
       timeout: 60000,
       maxRetries: 1,
     })
-const supabaseClientStart = Date.now()
+
+    const supabaseClientStart = Date.now()
+
     const supabase = createClient(supabaseUrl, supabaseSecret, {
       auth: {
         autoRefreshToken: false,
         persistSession: false,
       },
     })
+
     const supabaseClientDurationMs =
-  Date.now() - supabaseClientStart
-
-console.log(
-  'SUPABASE CLIENT CREATION TIME:',
-  supabaseClientDurationMs,
-  'ms'
-)
-const supabaseClientTimingDiagnostic = supabase
-  .from('whatsapp_ai_diagnostics')
-  .insert({
-    stage: 'supabase_client_creation',
-    duration_ms: supabaseClientDurationMs,
-  })
-
-    // Resolve the business connected to the configured WhatsApp owner.
-    // Until business-level WhatsApp integrations exist, this webhook
-    // supports exactly one business for this configured WhatsApp account.
-    const membershipLookupStart = Date.now()
-    const { data: memberships, error: membershipError } = await supabase
-      .from('business_members')
-      .select('business_id')
-      .eq('user_id', userId)
-
-    if (membershipError) {
-      console.error('WhatsApp business lookup failed:', membershipError)
-      return new Response('Business lookup failed', { status: 500 })
-    }
-
-    if (!memberships || memberships.length !== 1) {
-      console.error(
-        'WhatsApp webhook requires exactly one configured business. Found:',
-        memberships?.length ?? 0
-      )
-      return new Response('WhatsApp business mapping is ambiguous', {
-        status: 500,
-      })
-    }
-
-    const businessId = memberships[0].business_id
-    const membershipLookupDurationMs = Date.now() - membershipLookupStart
-
-const membershipTimingDiagnostic = supabase
-  .from('whatsapp_ai_diagnostics')
-  .insert({
-    business_id: businessId,
-    stage: 'business_lookup_succeeded',
-    duration_ms: membershipLookupDurationMs,
-  })
-console.log('WEBHOOK PAYLOAD SUMMARY:', JSON.stringify(
-  (data.entry ?? []).flatMap((entry: any) =>
-    (entry.changes ?? []).map((change: any) => ({
-      field: change.field,
-      messageCount: change.value?.messages?.length ?? 0,
-      statusCount: change.value?.statuses?.length ?? 0,
-    }))
-  )
-))
-    console.log('WHATSAPP WEBHOOK DIAGNOSTIC:', {
-      object: data.object,
-      entries: data.entry?.length ?? 0,
-      businessId,
-      changes: data.entry?.flatMap((entry: any) =>
-        (entry.changes ?? []).map((change: any) => ({
-          field: change.field,
-          phoneNumberId: change.value?.metadata?.phone_number_id,
-          configuredPhoneNumberId: phoneNumberId,
-          messages: change.value?.messages?.length ?? 0,
-          statuses: change.value?.statuses?.length ?? 0,
-        }))
-      ),
-    })
+      Date.now() - supabaseClientStart
 
     for (const entry of data.entry ?? []) {
       for (const change of entry.changes ?? []) {
         const value = change.value
 
-        // Only process messages sent to the configured WhatsApp number.
         if (
           value?.messages?.length &&
           value.metadata?.phone_number_id !== phoneNumberId
         ) {
           console.error('Webhook phone number ID did not match.')
+
           return new Response('Unexpected WhatsApp phone number', {
             status: 403,
           })
@@ -170,13 +123,6 @@ console.log('WEBHOOK PAYLOAD SUMMARY:', JSON.stringify(
           const customerMessage = message.text?.body
           const whatsappMessageId = message.id
 
-          console.log('INCOMING WHATSAPP MESSAGE:', {
-            from: customerNumber,
-            type: message.type,
-            id: whatsappMessageId,
-            businessId,
-          })
-
           if (
             message.type !== 'text' ||
             !customerNumber ||
@@ -186,8 +132,6 @@ console.log('WEBHOOK PAYLOAD SUMMARY:', JSON.stringify(
           }
 
           try {
-            // 1. Find or create the customer's conversation
-            // within the resolved business.
             const { data: existingConversation, error: lookupError } =
               await supabase
                 .from('whatsapp_conversations')
@@ -227,7 +171,6 @@ console.log('WEBHOOK PAYLOAD SUMMARY:', JSON.stringify(
               conversation = newConversation
             }
 
-            // 2. Save the incoming message with its business ID.
             const { error: incomingError } = await supabase
               .from('whatsapp_messages')
               .insert({
@@ -238,9 +181,8 @@ console.log('WEBHOOK PAYLOAD SUMMARY:', JSON.stringify(
                 whatsapp_message_id: whatsappMessageId ?? null,
               })
 
-            // Ignore a message Meta has already delivered.
             if (incomingError?.code === '23505') {
-              console.log('DUPLICATE WHATSAPP MESSAGE SKIPPED.')
+              console.log('Duplicate WhatsApp message skipped.')
               continue
             }
 
@@ -250,7 +192,6 @@ console.log('WEBHOOK PAYLOAD SUMMARY:', JSON.stringify(
               )
             }
 
-            // Update activity within the same business.
             const { error: activityError } = await supabase
               .from('whatsapp_conversations')
               .update({
@@ -265,63 +206,42 @@ console.log('WEBHOOK PAYLOAD SUMMARY:', JSON.stringify(
               )
             }
 
-            // Pause AI replies when a human is handling the conversation.
             if (conversation.handling_mode === 'human') {
-              console.log('AI PAUSED: HUMAN HANDLING THIS CONVERSATION.')
+              console.log('AI paused: human handling this conversation.')
               continue
             }
 
-           // 3. Retrieve this business conversation's last 10 messages.
-const historyStartTime = Date.now()
+            const historyStartTime = Date.now()
 
-const { data: history, error: historyError } = await supabase
-  .from('whatsapp_messages')
-  .select('direction, message_text')
-  .eq('conversation_id', conversation.id)
-  .eq('business_id', businessId)
-  .order('created_at', { ascending: false })
-  .limit(10)
+            const { data: history, error: historyError } =
+              await supabase
+                .from('whatsapp_messages')
+                .select('direction, message_text')
+                .eq('conversation_id', conversation.id)
+                .eq('business_id', businessId)
+                .order('created_at', { ascending: false })
+                .limit(10)
 
-if (historyError) {
-  throw new Error(
-    `Conversation history error: ${historyError.message}`
-  )
-}
+            if (historyError) {
+              throw new Error(
+                `Conversation history error: ${historyError.message}`
+              )
+            }
 
-const historyDurationMs = Date.now() - historyStartTime
+            const historyDurationMs =
+              Date.now() - historyStartTime
 
-const historyTimingDiagnostic = supabase
-  .from('whatsapp_ai_diagnostics')
-  .insert({
-    business_id: businessId,
-    conversation_id: conversation.id,
-    stage: 'history_retrieval_succeeded',
-    duration_ms: historyDurationMs,
-  })
             const transcript = (history ?? [])
               .reverse()
               .map((item) =>
                 `${item.direction === 'incoming' ? 'Customer' : 'NexaFlow AI'}: ${item.message_text}`
               )
               .join('\n')
-              const transcriptCharacters = transcript.length
-              const transcriptSizeDiagnostic = supabase
-  .from('whatsapp_ai_diagnostics')
-  .insert({
-    business_id: businessId,
-    conversation_id: conversation.id,
-    stage: 'transcript_size',
-    duration_ms: transcriptCharacters,
-  })
 
-console.log(
-  'AI TRANSCRIPT SIZE:',
-  transcriptCharacters,
-  'characters'
-)
+            const transcriptCharacters = transcript.length
 
-            // 4. Generate a reply using conversation history.
             const aiStartTime = Date.now()
+
             const completion = await openai.responses.create({
               model: 'gpt-6-luna',
               instructions:
@@ -329,31 +249,14 @@ console.log(
               input: transcript,
               max_output_tokens: 300,
             })
+
             const aiDurationMs = Date.now() - aiStartTime
-console.log('AI GENERATION TIME:', aiDurationMs, 'ms')
-const aiTimingDiagnostic = supabase
-  .from('whatsapp_ai_diagnostics')
-  .insert({
-    business_id: businessId,
-    conversation_id: conversation.id,
-    stage: 'ai_generation_succeeded',
-    duration_ms: aiDurationMs,
-  })
-console.log(
-  'OPENAI RESPONSE DIAGNOSTIC:',
-  JSON.stringify(completion)
-)
             const aiResponse = completion.output_text?.trim()
 
             if (!aiResponse) {
-  throw new Error(
-    `OpenAI returned an empty response. Response: ${JSON.stringify(completion)}`
-  )
-}
+              throw new Error('OpenAI returned an empty response.')
+            }
 
-            console.log('WHATSAPP AI RESPONSE GENERATED.')
-
-            // 5. Recheck human handover immediately before sending.
             const { data: latestConversation, error: latestError } =
               await supabase
                 .from('whatsapp_conversations')
@@ -372,12 +275,12 @@ console.log(
               !latestConversation ||
               latestConversation.handling_mode === 'human'
             ) {
-              console.log('AI REPLY CANCELLED: HUMAN HANDOVER DETECTED.')
+              console.log('AI reply cancelled: human handover detected.')
               continue
             }
 
-            // 6. Send the AI response to the customer.
             const whatsappSendStart = Date.now()
+
             const whatsappResult = await fetch(
               `https://graph.facebook.com/v26.0/${phoneNumberId}/messages`,
               {
@@ -397,56 +300,9 @@ console.log(
                 }),
               }
             )
-            const whatsappSendDurationMs = Date.now() - whatsappSendStart
 
-console.log(
-  'WHATSAPP SEND TIME:',
-  whatsappSendDurationMs,
-  'ms'
-)
-            const { error: timingError } = await aiTimingDiagnostic
-const { error: whatsappTimingError } = await supabase
-  .from('whatsapp_ai_diagnostics')
-  .insert({
-    business_id: businessId,
-    conversation_id: conversation.id,
-    stage: 'whatsapp_send_succeeded',
-    duration_ms: whatsappSendDurationMs,
-  })
-
-if (whatsappTimingError) {
-  console.error('WHATSAPP TIMING SAVE ERROR:', whatsappTimingError.message)
-}
-if (timingError) {
-  console.error('AI TIMING SAVE ERROR:', timingError.message)
-}
-const { error: supabaseClientTimingError } =
-  await supabaseClientTimingDiagnostic
-
-if (supabaseClientTimingError) {
-  console.error(
-    'SUPABASE CLIENT TIMING SAVE ERROR:',
-    supabaseClientTimingError.message
-  )
-}
-const { error: membershipTimingError } = await membershipTimingDiagnostic
-
-if (membershipTimingError) {
-  console.error(
-    'BUSINESS LOOKUP TIMING SAVE ERROR:',
-    membershipTimingError.message
-  )
-}
-const { error: historyTimingError } = await historyTimingDiagnostic
-
-if (historyTimingError) {
-  console.error('HISTORY TIMING SAVE ERROR:', historyTimingError.message)
-}
-const { error: transcriptSizeError } = await transcriptSizeDiagnostic
-
-if (transcriptSizeError) {
-  console.error('TRANSCRIPT SIZE SAVE ERROR:', transcriptSizeError.message)
-}
+            const whatsappSendDurationMs =
+              Date.now() - whatsappSendStart
 
             const responseText = await whatsappResult.text()
 
@@ -463,11 +319,10 @@ if (transcriptSizeError) {
             if (!whatsappResult.ok) {
               throw new Error(
                 whatsappData.error?.message ||
-                `WhatsApp sending failed: HTTP ${whatsappResult.status}`
+                  `WhatsApp sending failed: HTTP ${whatsappResult.status}`
               )
             }
 
-            // 7. Save the successful AI reply with its business ID.
             const outgoingMessageId =
               whatsappData.messages?.[0]?.id
 
@@ -483,7 +338,7 @@ if (transcriptSizeError) {
 
             if (outgoingError) {
               console.error(
-                'AI REPLY HISTORY SAVE ERROR:',
+                'AI reply history save error:',
                 outgoingError.message
               )
             }
@@ -496,31 +351,76 @@ if (transcriptSizeError) {
               .eq('id', conversation.id)
               .eq('business_id', businessId)
 
-            console.log('WHATSAPP AI REPLY SENT:', outgoingMessageId)
-            console.log('WHATSAPP CONVERSATION MEMORY SAVED.')
-         } catch (error) {
-  const errorMessage =
-    error instanceof Error ? error.message : String(error)
+            const diagnosticResults = await Promise.all([
+              supabase.from('whatsapp_ai_diagnostics').insert({
+                business_id: businessId,
+                conversation_id: conversation.id,
+                stage: 'supabase_client_creation',
+                duration_ms: supabaseClientDurationMs,
+              }),
 
-  console.error('WHATSAPP AI REPLY ERROR:', errorMessage)
+              supabase.from('whatsapp_ai_diagnostics').insert({
+                business_id: businessId,
+                conversation_id: conversation.id,
+                stage: 'history_retrieval_succeeded',
+                duration_ms: historyDurationMs,
+              }),
 
-  await supabase
-    .from('whatsapp_ai_diagnostics')
-    .insert({
-      business_id: businessId,
-      stage: 'automatic_reply',
-      error_message: errorMessage,
-    })
+              supabase.from('whatsapp_ai_diagnostics').insert({
+                business_id: businessId,
+                conversation_id: conversation.id,
+                stage: 'transcript_size',
+                duration_ms: transcriptCharacters,
+              }),
 
-  throw error
-}
+              supabase.from('whatsapp_ai_diagnostics').insert({
+                business_id: businessId,
+                conversation_id: conversation.id,
+                stage: 'ai_generation_succeeded',
+                duration_ms: aiDurationMs,
+              }),
+
+              supabase.from('whatsapp_ai_diagnostics').insert({
+                business_id: businessId,
+                conversation_id: conversation.id,
+                stage: 'whatsapp_send_succeeded',
+                duration_ms: whatsappSendDurationMs,
+              }),
+            ])
+
+            for (const result of diagnosticResults) {
+              if (result.error) {
+                console.error(
+                  'WhatsApp timing diagnostic save failed:',
+                  result.error.message
+                )
+              }
+            }
+
+            console.log('WhatsApp AI reply sent:', outgoingMessageId)
+          } catch (error) {
+            const errorMessage =
+              error instanceof Error ? error.message : String(error)
+
+            console.error('WhatsApp AI reply error:', errorMessage)
+
+            await supabase
+              .from('whatsapp_ai_diagnostics')
+              .insert({
+                business_id: businessId,
+                stage: 'automatic_reply',
+                error_message: errorMessage,
+              })
+
+            throw error
+          }
         }
       }
     }
 
     return Response.json({ success: true })
   } catch (error) {
-    console.error('WHATSAPP WEBHOOK ERROR:', error)
+    console.error('WhatsApp webhook error:', error)
 
     return new Response('Webhook error', { status: 500 })
   }
