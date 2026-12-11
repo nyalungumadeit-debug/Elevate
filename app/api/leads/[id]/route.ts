@@ -18,11 +18,23 @@ function getSupabaseClient(token: string) {
   })
 }
 
+const uuidPattern =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+const allowedStatuses = [
+  'New',
+  'Qualified',
+  'Contacted',
+  'Converted',
+  'Lost',
+]
+
 export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    // 1. Authenticate the user.
     const authorization = request.headers.get('authorization')
 
     if (!authorization?.startsWith('Bearer ')) {
@@ -32,7 +44,15 @@ export async function PATCH(
       )
     }
 
-    const token = authorization.slice(7)
+    const token = authorization.slice(7).trim()
+
+    if (!token) {
+      return NextResponse.json(
+        { error: 'Please sign in.' },
+        { status: 401 }
+      )
+    }
+
     const supabase = getSupabaseClient(token)
 
     const { data: authData, error: authError } =
@@ -45,29 +65,106 @@ export async function PATCH(
       )
     }
 
+    // 2. Validate the lead ID.
     const { id } = await context.params
-    const body = await request.json()
-    const { status } = body
 
-    const allowedStatuses = [
-      'New',
-      'Qualified',
-      'Contacted',
-      'Converted',
-      'Lost',
-    ]
+    if (!uuidPattern.test(id)) {
+      return NextResponse.json(
+        { error: 'Invalid lead ID.' },
+        { status: 400 }
+      )
+    }
 
-    if (!allowedStatuses.includes(status)) {
+    // 3. Validate the request body.
+    let body: unknown
+
+    try {
+      body = await request.json()
+    } catch {
+      return NextResponse.json(
+        { error: 'Invalid request body.' },
+        { status: 400 }
+      )
+    }
+
+    if (
+      typeof body !== 'object' ||
+      body === null ||
+      Array.isArray(body)
+    ) {
+      return NextResponse.json(
+        { error: 'Invalid request body.' },
+        { status: 400 }
+      )
+    }
+
+    const bodyKeys = Object.keys(body)
+
+    if (
+      bodyKeys.length !== 1 ||
+      bodyKeys[0] !== 'status'
+    ) {
+      return NextResponse.json(
+        { error: 'Only the lead status can be updated.' },
+        { status: 400 }
+      )
+    }
+
+    const status = (body as Record<string, unknown>).status
+
+    if (
+      typeof status !== 'string' ||
+      !allowedStatuses.includes(status)
+    ) {
       return NextResponse.json(
         { error: 'Invalid lead status.' },
         { status: 400 }
       )
     }
 
-    // Resolve the selected business.
-    let businessId = request.headers.get('x-business-id')
+    // 4. Resolve and verify business ownership.
+    const requestedBusinessId =
+      request.headers.get('x-business-id')?.trim()
 
-    if (!businessId) {
+    let businessId: string
+
+    if (requestedBusinessId) {
+      if (!uuidPattern.test(requestedBusinessId)) {
+        return NextResponse.json(
+          { error: 'Invalid business ID.' },
+          { status: 400 }
+        )
+      }
+
+      const { data: membership, error: membershipError } =
+        await supabase
+          .from('business_members')
+          .select('business_id')
+          .eq('business_id', requestedBusinessId)
+          .eq('user_id', authData.user.id)
+          .maybeSingle()
+
+      if (membershipError) {
+        console.error(
+          'BUSINESS MEMBERSHIP ERROR:',
+          membershipError.message
+        )
+
+        return NextResponse.json(
+          { error: 'Unable to verify business access.' },
+          { status: 500 }
+        )
+      }
+
+      if (!membership) {
+        return NextResponse.json(
+          { error: 'You do not have access to this business.' },
+          { status: 403 }
+        )
+      }
+
+      businessId = membership.business_id
+    } else {
       const { data: memberships, error: membershipError } =
         await supabase
           .from('business_members')
@@ -75,17 +172,27 @@ export async function PATCH(
           .eq('user_id', authData.user.id)
 
       if (membershipError) {
-        console.error('BUSINESS MEMBERSHIP ERROR:', membershipError.message)
+        console.error(
+          'BUSINESS MEMBERSHIP ERROR:',
+          membershipError.message
+        )
 
         return NextResponse.json(
-          { error: 'Unable to verify your business access.' },
+          { error: 'Unable to verify business access.' },
           { status: 500 }
         )
       }
 
-      if (!memberships || memberships.length !== 1) {
+      if (!memberships?.length) {
         return NextResponse.json(
-          { error: 'Please select a business before updating this lead.' },
+          { error: 'You do not belong to a business.' },
+          { status: 403 }
+        )
+      }
+
+      if (memberships.length !== 1) {
+        return NextResponse.json(
+          { error: 'Please select a business before continuing.' },
           { status: 400 }
         )
       }
@@ -93,24 +200,8 @@ export async function PATCH(
       businessId = memberships[0].business_id
     }
 
-    // Verify that the signed-in user belongs to this business.
-    const { data: membership, error: membershipError } =
-      await supabase
-        .from('business_members')
-        .select('business_id')
-        .eq('business_id', businessId)
-        .eq('user_id', authData.user.id)
-        .maybeSingle()
-
-    if (membershipError || !membership) {
-      return NextResponse.json(
-        { error: 'You do not have access to this business.' },
-        { status: 403 }
-      )
-    }
-
-    // Update only a lead belonging to the selected business.
-    const { data: lead, error } = await supabase
+    // 5. Update only the lead belonging to this business.
+    const { data: lead, error: updateError } = await supabase
       .from('leads')
       .update({ status })
       .eq('id', id)
@@ -120,8 +211,11 @@ export async function PATCH(
       )
       .maybeSingle()
 
-    if (error) {
-      console.error('LEAD STATUS UPDATE ERROR:', error.message)
+    if (updateError) {
+      console.error(
+        'LEAD STATUS UPDATE ERROR:',
+        updateError.message
+      )
 
       return NextResponse.json(
         { error: 'Unable to update lead status.' },
@@ -136,14 +230,15 @@ export async function PATCH(
       )
     }
 
-    // Resolve the follow-up when a lead is Converted or Lost.
+    // 6. Resolve all pending follow-ups when appropriate.
     let followUpResolved = false
+    let followUpsResolved = 0
     let followUpError: string | null = null
 
     if (status === 'Converted' || status === 'Lost') {
       const resolvedAt = new Date().toISOString()
 
-      const { data: followUp, error: followUpUpdateError } =
+      const { data: followUps, error: followUpUpdateError } =
         await supabase
           .from('lead_follow_ups')
           .update({
@@ -155,31 +250,33 @@ export async function PATCH(
           .eq('business_id', businessId)
           .neq('status', 'Resolved')
           .select('id')
-          .maybeSingle()
 
       if (followUpUpdateError) {
-        followUpError = followUpUpdateError.message
-        console.error('FOLLOW-UP RESOLUTION ERROR:', followUpError)
+        console.error(
+          'FOLLOW-UP RESOLUTION ERROR:',
+          followUpUpdateError.message
+        )
+
+        followUpError = 'Unable to resolve associated follow-ups.'
       } else {
-        followUpResolved = Boolean(followUp)
+        followUpsResolved = followUps?.length ?? 0
+        followUpResolved = followUpsResolved > 0
       }
     }
 
+    // 7. Return the result.
     return NextResponse.json({
       message: 'Lead status updated successfully.',
       lead,
       followUpResolved,
+      followUpsResolved,
       followUpError,
     })
   } catch (error) {
     console.error('LEAD STATUS API ERROR:', error)
 
     return NextResponse.json(
-      {
-        error: error instanceof Error
-          ? error.message
-          : 'Unable to update lead status.',
-      },
+      { error: 'Unable to update lead status.' },
       { status: 500 }
     )
   }
