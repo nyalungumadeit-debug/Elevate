@@ -4,6 +4,9 @@ import { unstable_rethrow } from 'next/navigation'
 import { createClient } from '@supabase/supabase-js'
 import { Resend } from 'resend'
 
+const MAX_ATTEMPTS = 5
+const CLAIM_TIMEOUT_MINUTES = 15
+
 function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, (character) => {
     const entities: Record<string, string> = {
@@ -16,6 +19,18 @@ function escapeHtml(value: string) {
 
     return entities[character]
   })
+}
+
+function getErrorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message
+  }
+
+  if (typeof error === 'string') {
+    return error
+  }
+
+  return 'An unexpected reminder delivery error occurred.'
 }
 
 export async function GET(request: Request) {
@@ -54,26 +69,37 @@ export async function GET(request: Request) {
 
     const now = new Date()
     const nowIso = now.toISOString()
+
     const staleBefore = new Date(
-      now.getTime() - 15 * 60 * 1000
+      now.getTime() - CLAIM_TIMEOUT_MINUTES * 60 * 1000
     ).toISOString()
 
     let checked = 0
     let remindersSent = 0
     let followUpsResolved = 0
     let remindersFailed = 0
+    let remindersSkipped = 0
 
-    // Only process follow-ups assigned to a business.
+    // Retrieve eligible reminders only.
     const { data: followUps, error: fetchError } = await supabase
       .from('lead_follow_ups')
-      .select('*')
+      .select(`
+        id,
+        business_id,
+        lead_id,
+        status,
+        reminder_attempts
+      `)
       .eq('status', 'Pending')
       .not('business_id', 'is', null)
       .lte('due_at', nowIso)
       .is('reminder_sent_at', null)
+      .is('reminder_failed_at', null)
+      .lt('reminder_attempts', MAX_ATTEMPTS)
       .or(
         `reminder_claimed_at.is.null,reminder_claimed_at.lt.${staleBefore}`
       )
+      .order('due_at', { ascending: true })
       .limit(100)
 
     if (fetchError) {
@@ -90,17 +116,26 @@ export async function GET(request: Request) {
         continue
       }
 
-      // Atomically claim this reminder within its business.
+      const currentAttempts = Number(
+        followUp.reminder_attempts ?? 0
+      )
+
+      const attemptNumber = currentAttempts + 1
+
+      // Atomically claim the reminder and record this attempt.
       const { data: claimed, error: claimError } = await supabase
         .from('lead_follow_ups')
         .update({
           reminder_claimed_at: nowIso,
+          reminder_attempts: attemptNumber,
           updated_at: nowIso,
         })
         .eq('id', followUp.id)
         .eq('business_id', businessId)
         .eq('status', 'Pending')
         .is('reminder_sent_at', null)
+        .is('reminder_failed_at', null)
+        .lt('reminder_attempts', MAX_ATTEMPTS)
         .or(
           `reminder_claimed_at.is.null,reminder_claimed_at.lt.${staleBefore}`
         )
@@ -114,6 +149,7 @@ export async function GET(request: Request) {
       }
 
       if (!claimed) {
+        remindersSkipped++
         continue
       }
 
@@ -121,7 +157,7 @@ export async function GET(request: Request) {
         // Confirm the lead belongs to the same business.
         const { data: lead, error: leadError } = await supabase
           .from('leads')
-          .select('*')
+          .select('id, name, email, enquiry, status')
           .eq('id', followUp.lead_id)
           .eq('business_id', businessId)
           .maybeSingle()
@@ -131,19 +167,21 @@ export async function GET(request: Request) {
         }
 
         if (!lead) {
-          throw new Error(
-            `Lead not found in business ${businessId}: ${followUp.lead_id}`
-          )
+          throw new Error('Lead could not be found in its business.')
         }
 
-        if (lead.status === 'Converted' || lead.status === 'Lost') {
+        // Automatically resolve converted or lost leads.
+        if (
+          lead.status === 'Converted' ||
+          lead.status === 'Lost'
+        ) {
           const { error: resolveError } = await supabase
             .from('lead_follow_ups')
             .update({
               status: 'Resolved',
               resolved_at: new Date().toISOString(),
-              updated_at: new Date().toISOString(),
               reminder_claimed_at: null,
+              updated_at: new Date().toISOString(),
             })
             .eq('id', followUp.id)
             .eq('business_id', businessId)
@@ -168,13 +206,13 @@ export async function GET(request: Request) {
         }
 
         if (!business?.created_by) {
-          throw new Error(
-            `Business owner not found for business ${businessId}`
-          )
+          throw new Error('Business owner could not be verified.')
         }
 
         const { data: ownerData, error: ownerError } =
-          await supabase.auth.admin.getUserById(business.created_by)
+          await supabase.auth.admin.getUserById(
+            business.created_by
+          )
 
         if (ownerError) {
           throw ownerError
@@ -183,14 +221,11 @@ export async function GET(request: Request) {
         const recipientEmail = ownerData.user?.email
 
         if (!recipientEmail) {
-          throw new Error(
-            `Business owner has no email address: ${business.created_by}`
-          )
+          throw new Error('Business owner email is unavailable.')
         }
 
         const enquiry =
-          lead.enquiry ||
-          'No enquiry details available'
+          lead.enquiry || 'No enquiry details available'
 
         const businessName = business.name || 'Your business'
 
@@ -200,7 +235,7 @@ export async function GET(request: Request) {
         const safeEnquiry = escapeHtml(enquiry)
         const safeStatus = escapeHtml(lead.status || 'New')
 
-        // Send the reminder to this business owner only.
+        // Send the reminder to the verified business owner.
         const { error: emailError } = await resend.emails.send({
           from: 'NexaFlow AI <onboarding@resend.dev>',
           to: recipientEmail,
@@ -230,6 +265,9 @@ export async function GET(request: Request) {
           .from('lead_follow_ups')
           .update({
             reminder_sent_at: sentAt,
+            reminder_claimed_at: null,
+            reminder_last_error: null,
+            reminder_failed_at: null,
             updated_at: sentAt,
           })
           .eq('id', followUp.id)
@@ -244,31 +282,47 @@ export async function GET(request: Request) {
         }
 
         if (!updated) {
-          throw new Error('Reminder delivery could not be recorded.')
+          throw new Error(
+            'Email was sent but delivery could not be recorded.'
+          )
         }
 
         remindersSent++
+
       } catch (error) {
+        const errorMessage = getErrorMessage(error).slice(0, 1000)
+        const failedAt = new Date().toISOString()
+
         console.error(
-          `Reminder processing failed for ${followUp.id}:`,
-          error
+          'Reminder processing failed:',
+          errorMessage
         )
 
         remindersFailed++
 
-        // Release the claim so a later cron run can retry.
+        const permanentlyFailed =
+          attemptNumber >= MAX_ATTEMPTS
+
+        // Record the failure and release the claim for another attempt.
         const { error: releaseError } = await supabase
           .from('lead_follow_ups')
           .update({
             reminder_claimed_at: null,
-            updated_at: new Date().toISOString(),
+            reminder_last_error: errorMessage,
+            reminder_failed_at: permanentlyFailed
+              ? failedAt
+              : null,
+            updated_at: failedAt,
           })
           .eq('id', followUp.id)
           .eq('business_id', businessId)
           .is('reminder_sent_at', null)
 
         if (releaseError) {
-          console.error('Could not release reminder claim:', releaseError)
+          console.error(
+            'Could not record reminder failure:',
+            releaseError
+          )
         }
       }
     }
@@ -279,7 +333,9 @@ export async function GET(request: Request) {
       remindersSent,
       followUpsResolved,
       remindersFailed,
+      remindersSkipped,
     })
+
   } catch (error) {
     unstable_rethrow(error)
 
