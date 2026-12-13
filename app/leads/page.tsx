@@ -15,6 +15,11 @@ type Lead = {
   enquiry: string
   status: string
   ai_response: string | null
+  ai_priority: string | null
+  ai_main_problem: string | null
+  ai_recommended_action: string | null
+  ai_summary: string | null
+  ai_category: string | null
   created_at: string
 }
 
@@ -423,9 +428,31 @@ export default function LeadsPage() {
                         <td style={styles.td}>{lead.email}</td>
                         <td style={styles.td}>{lead.phone}</td>
                         <td style={styles.td}>{lead.enquiry}</td>
-                        <td style={styles.aiResponse}>
-                          {lead.ai_response?.trim() || 'Generating AI response...'}
-                        </td>
+                       <td style={styles.aiResponse}>
+  <p style={{ marginTop: 0 }}>
+    {lead.ai_response?.trim() || 'Generating AI response...'}
+  </p>
+
+  <details style={{ marginTop: '12px' }}>
+    <summary
+      style={{
+        color: '#60a5fa',
+        cursor: 'pointer',
+        fontWeight: 600,
+      }}
+    >
+      View AI Analysis
+    </summary>
+
+    <div style={{ marginTop: '12px', lineHeight: 1.7 }}>
+      <p><strong>Priority:</strong> {lead.ai_priority || 'Not available'}</p>
+      <p><strong>Category:</strong> {lead.ai_category || 'Not available'}</p>
+      <p><strong>Main Problem:</strong> {lead.ai_main_problem || 'Not available'}</p>
+      <p><strong>Recommended Action:</strong> {lead.ai_recommended_action || 'Not available'}</p>
+      <p><strong>Summary:</strong> {lead.ai_summary || 'Not available'}</p>
+    </div>
+  </details>
+</td>
                         <td style={styles.td}>
                           <select
                             style={styles.statusSelect}
@@ -479,11 +506,29 @@ export default function LeadsPage() {
                     </div>
 
                     <div className="lead-mobile-section">
-                      <strong>AI Response</strong>
-                      <p>
-                        {lead.ai_response || 'Generating AI response...'}
-                      </p>
-                    </div>
+  <strong>AI Response</strong>
+  <p>{lead.ai_response || 'Generating AI response...'}</p>
+
+  <details style={{ marginTop: '12px' }}>
+    <summary
+      style={{
+        color: '#60a5fa',
+        cursor: 'pointer',
+        fontWeight: 600,
+      }}
+    >
+      View AI Analysis
+    </summary>
+
+    <div style={{ marginTop: '12px', lineHeight: 1.7 }}>
+      <p><strong>Priority:</strong> {lead.ai_priority || 'Not available'}</p>
+      <p><strong>Category:</strong> {lead.ai_category || 'Not available'}</p>
+      <p><strong>Main Problem:</strong> {lead.ai_main_problem || 'Not available'}</p>
+      <p><strong>Recommended Action:</strong> {lead.ai_recommended_action || 'Not available'}</p>
+      <p><strong>Summary:</strong> {lead.ai_summary || 'Not available'}</p>
+    </div>
+  </details>
+</div>
 
                     <div className="lead-mobile-edit">
                       <label htmlFor={`mobile-status-${lead.id}`}>

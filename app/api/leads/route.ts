@@ -136,9 +136,9 @@ export async function GET(request: Request) {
     const { data: leads, count, error } = await auth.supabase
       .from('leads')
       .select(
-        'id, name, email, phone, enquiry, status, ai_response, created_at, business_id',
-        { count: 'exact' }
-      )
+  'id, name, email, phone, enquiry, status, ai_response, ai_priority, ai_main_problem, ai_recommended_action, ai_summary, ai_category, created_at, business_id',
+  { count: 'exact' }
+)
       .eq('business_id', selectedBusiness.businessId)
       .order('created_at', { ascending: false })
 
