@@ -52,8 +52,14 @@ function formatDate(date: string) {
 
 export default function ConversationsPage() {
   const { selectedBusinessId, loading: businessLoading } = useBusiness()
-  const activeBusinessId = useRef('')
-  const pageRequestId = useRef(0)
+ const activeBusinessId = useRef('')
+const pageRequestId = useRef(0)
+
+const sendRequestRef = useRef<{
+  conversationId: string
+  message: string
+  id: string
+} | null>(null)
 
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [messages, setMessages] = useState<Message[]>([])
@@ -264,62 +270,100 @@ export default function ConversationsPage() {
   }
 
   async function handleSendMessage() {
-    const message = messageDraft.trim()
-    const businessId = selectedBusinessId
+  const message = messageDraft.trim()
+  const businessId = selectedBusinessId
 
-    if (!message || !selectedId || !businessId || sending) return
+  if (!message || !selectedId || !businessId || sending) return
 
-    const conversationId = selectedId
+  const conversationId = selectedId
 
-    setSending(true)
-    setError('')
-    setNotice('')
-
-    try {
-      const { data, error: sessionError } =
-        await supabase.auth.getSession()
-
-      if (sessionError || !data.session) {
-        throw new Error('Please sign in again.')
-      }
-
-      const response = await fetch('/api/whatsapp/send', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${data.session.access_token}`,
-          'x-business-id': businessId,
-        },
-        body: JSON.stringify({
-          conversationId,
-          message,
-        }),
-      })
-
-      const result = await response.json()
-
-      if (!response.ok) {
-        throw new Error(result.error || 'Unable to send message.')
-      }
-
-      if (activeBusinessId.current !== businessId) return
-
-      setMessageDraft('')
-      setNotice('Message sent. AI is now paused for this conversation.')
-
-      await loadMessages(conversationId, businessId)
-      await loadConversations(businessId, pagination.page)
-    } catch (err) {
-      if (activeBusinessId.current !== businessId) return
-
-      setError(
-        err instanceof Error ? err.message : 'Unable to send message.'
-      )
-    } finally {
-      setSending(false)
+  // Reuse the same request ID when retrying an identical uncertain send.
+  if (
+    !sendRequestRef.current ||
+    sendRequestRef.current.conversationId !== conversationId ||
+    sendRequestRef.current.message !== message
+  ) {
+    sendRequestRef.current = {
+      conversationId,
+      message,
+      id: crypto.randomUUID(),
     }
   }
 
+  const clientRequestId = sendRequestRef.current.id
+  let requestAttempted = false
+
+  setSending(true)
+  setError('')
+  setNotice('')
+
+  try {
+    const { data, error: sessionError } =
+      await supabase.auth.getSession()
+
+    if (sessionError || !data.session) {
+      throw new Error('Please sign in again.')
+    }
+
+    requestAttempted = true
+
+    const response = await fetch('/api/whatsapp/send', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${data.session.access_token}`,
+        'x-business-id': businessId,
+      },
+      body: JSON.stringify({
+        conversationId,
+        message,
+        clientRequestId,
+      }),
+    })
+
+    const result = await response.json()
+
+    if (!response.ok) {
+      // Keep the ID for uncertain or already-processing requests.
+      // This prevents a retry from creating a second send.
+      if (!result.outcomeUnknown && response.status !== 409) {
+        sendRequestRef.current = null
+      }
+
+      throw new Error(result.error || 'Unable to send message.')
+    }
+
+    sendRequestRef.current = null
+
+    if (activeBusinessId.current !== businessId) return
+
+    setMessageDraft('')
+    setNotice(
+      result.alreadyProcessed
+        ? 'This message was already processed. AI remains paused for this conversation.'
+        : result.historySaved === false
+          ? 'Message sent and AI paused, but the conversation history could not be saved. Please refresh.'
+          : 'Message sent. AI is now paused for this conversation.'
+    )
+
+    await loadMessages(conversationId, businessId)
+    await loadConversations(businessId, pagination.page)
+  } catch (err) {
+    // If the network failed after the request started, preserve its ID.
+    // A retry with the same ID cannot send the message a second time.
+    if (!requestAttempted) {
+      sendRequestRef.current = null
+    }
+
+    if (activeBusinessId.current !== businessId) return
+
+    setError(
+      err instanceof Error ? err.message : 'Unable to send message.'
+    )
+  } finally {
+    setSending(false)
+  }
+}
   async function handleResumeAI() {
     const businessId = selectedBusinessId
     const conversationId = selectedId
