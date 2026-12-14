@@ -2,8 +2,14 @@
 
 import { useState } from 'react'
 import { supabase } from '../supabase'
+import { useBusiness } from '../components/BusinessContextProvider'
 
 export default function AITestPage() {
+  const {
+    selectedBusinessId,
+    loading: businessLoading,
+  } = useBusiness()
+
   const [enquiry, setEnquiry] = useState(
     "Hi, I'm interested in getting a quote for installing solar panels. Can someone help me?"
   )
@@ -17,11 +23,15 @@ export default function AITestPage() {
     setError('')
 
     try {
+      if (businessLoading || !selectedBusinessId) {
+        throw new Error('Please wait for a business to be selected.')
+      }
+
       const { data, error: sessionError } =
         await supabase.auth.getSession()
 
       if (sessionError || !data.session) {
-        throw new Error('Please sign in before testing Gemini.')
+        throw new Error('Please sign in before testing NexaFlow AI.')
       }
 
       const response = await fetch('/api/ai-response', {
@@ -29,6 +39,7 @@ export default function AITestPage() {
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${data.session.access_token}`,
+          'x-business-id': selectedBusinessId,
         },
         body: JSON.stringify({ enquiry }),
       })
@@ -55,7 +66,7 @@ export default function AITestPage() {
         <h1 style={styles.heading}>NexaFlow AI Response Test</h1>
 
         <p style={styles.description}>
-          Test how Gemini responds to a customer enquiry.
+          Test how NexaFlow AI responds to a customer enquiry.
         </p>
 
         <label style={styles.label}>
@@ -70,7 +81,12 @@ export default function AITestPage() {
 
         <button
           onClick={generateResponse}
-          disabled={loading || !enquiry.trim()}
+          disabled={
+            loading ||
+            businessLoading ||
+            !selectedBusinessId ||
+            !enquiry.trim()
+          }
           style={styles.button}
         >
           {loading ? 'Generating Response...' : 'Generate AI Response'}
@@ -80,7 +96,7 @@ export default function AITestPage() {
 
         {reply && (
           <section style={styles.replyCard}>
-            <h2 style={styles.replyHeading}>Gemini AI Response</h2>
+            <h2 style={styles.replyHeading}>NexaFlow AI Response</h2>
             <p style={styles.reply}>{reply}</p>
           </section>
         )}
