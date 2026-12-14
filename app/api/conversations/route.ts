@@ -5,6 +5,8 @@ type AuthResult =
   | { user: User; error: null }
   | { user: null; error: string }
 
+const PAGE_SIZE = 50
+
 function isValidUuid(value: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
 }
@@ -43,10 +45,7 @@ async function getAuthenticatedUser(
   const { data, error } = await supabase.auth.getUser(token)
 
   if (error || !data.user) {
-    return {
-      user: null,
-      error: 'Authentication failed.',
-    }
+    return { user: null, error: 'Authentication failed.' }
   }
 
   return { user: data.user, error: null }
@@ -73,14 +72,31 @@ async function getSelectedBusiness(
   userId: string,
   admin: ReturnType<typeof getAdminClient>
 ) {
-  const requestedBusinessId = request.headers.get('x-business-id')
+  const requestedBusinessId =
+    request.headers.get('x-business-id')?.trim() ?? ''
+
+  if (requestedBusinessId && !isValidUuid(requestedBusinessId)) {
+    return {
+      error: 'Invalid business selection.',
+      status: 400 as const,
+    }
+  }
 
   const { data: memberships, error } = await admin
     .from('business_members')
     .select('business_id')
     .eq('user_id', userId)
 
-  if (error || !memberships?.length) {
+  if (error) {
+    console.error('BUSINESS MEMBERSHIP LOOKUP ERROR:', error)
+
+    return {
+      error: 'Unable to verify business membership.',
+      status: 500 as const,
+    }
+  }
+
+  if (!memberships?.length) {
     return {
       error: 'No business membership found.',
       status: 403 as const,
@@ -99,15 +115,11 @@ async function getSelectedBusiness(
       }
     }
 
-    return {
-      businessId: membership.business_id,
-    }
+    return { businessId: membership.business_id }
   }
 
   if (memberships.length === 1) {
-    return {
-      businessId: memberships[0].business_id,
-    }
+    return { businessId: memberships[0].business_id }
   }
 
   return {
@@ -145,6 +157,7 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url)
     const conversationId = searchParams.get('conversationId')
 
+    // Retrieve all messages for one selected conversation.
     if (conversationId !== null) {
       if (!isValidUuid(conversationId)) {
         return NextResponse.json(
@@ -183,6 +196,7 @@ export async function GET(request: Request) {
         .eq('conversation_id', conversationId)
         .eq('business_id', selected.businessId)
         .order('created_at', { ascending: true })
+        .order('id', { ascending: true })
 
       if (messagesError) {
         console.error('CONVERSATION MESSAGES ERROR:', messagesError)
@@ -196,17 +210,33 @@ export async function GET(request: Request) {
       return NextResponse.json({ messages: messages ?? [] })
     }
 
-    const { data: conversations, error: conversationsError } =
-      await admin
-        .from('whatsapp_conversations')
-        .select(
-          'id, user_id, business_id, customer_phone, created_at, updated_at, handling_mode'
-        )
-        .eq('business_id', selected.businessId)
-        .order('updated_at', { ascending: false })
+    // Retrieve the requested conversation page.
+    const pageValue = searchParams.get('page') ?? '1'
+    const page = Number(pageValue)
 
-    if (conversationsError) {
-      console.error('CONVERSATIONS QUERY ERROR:', conversationsError)
+    if (
+      !/^\d+$/.test(pageValue) ||
+      !Number.isSafeInteger(page) ||
+      page < 1 ||
+      page > 1000000
+    ) {
+      return NextResponse.json(
+        { error: 'Invalid conversation page.' },
+        { status: 400 }
+      )
+    }
+
+    const { data, error } = await admin.rpc(
+      'get_whatsapp_conversation_page',
+      {
+        p_business_id: selected.businessId,
+        p_page: page,
+        p_page_size: PAGE_SIZE,
+      }
+    )
+
+    if (error) {
+      console.error('CONVERSATION PAGINATION ERROR:', error)
 
       return NextResponse.json(
         { error: 'Unable to retrieve conversations.' },
@@ -214,49 +244,45 @@ export async function GET(request: Request) {
       )
     }
 
-    if (!conversations?.length) {
-      return NextResponse.json({ conversations: [] })
-    }
-
-    const conversationIds = conversations.map(item => item.id)
-
-    const { data: messages, error: messagesError } = await admin
-      .from('whatsapp_messages')
-      .select('id, conversation_id, direction, message_text, created_at')
-      .in('conversation_id', conversationIds)
-      .eq('business_id', selected.businessId)
-      .order('created_at', { ascending: false })
-      .limit(500)
-
-    if (messagesError) {
-      console.error('CONVERSATION MESSAGES ERROR:', messagesError)
-
+    if (!data || typeof data !== 'object') {
       return NextResponse.json(
-        { error: 'Unable to retrieve conversation messages.' },
+        { error: 'Invalid conversation data returned.' },
         { status: 500 }
       )
     }
 
-    const latestMessages = new Map<string, (typeof messages)[number]>()
-    const messageCounts = new Map<string, number>()
-
-    for (const message of messages ?? []) {
-      const id = message.conversation_id
-
-      if (!latestMessages.has(id)) {
-        latestMessages.set(id, message)
-      }
-
-      messageCounts.set(id, (messageCounts.get(id) ?? 0) + 1)
+    const result = data as {
+      totalCount?: number
+      conversations?: unknown[]
     }
 
-    const result = conversations.map(conversation => ({
-      ...conversation,
-      latestMessage: latestMessages.get(conversation.id) ?? null,
-      messageCount: messageCounts.get(conversation.id) ?? 0,
-    }))
+    const totalCount = Number(result.totalCount ?? 0)
+    const conversations = result.conversations
 
-    return NextResponse.json({ conversations: result })
+    if (
+      !Number.isSafeInteger(totalCount) ||
+      totalCount < 0 ||
+      !Array.isArray(conversations)
+    ) {
+      return NextResponse.json(
+        { error: 'Invalid conversation data returned.' },
+        { status: 500 }
+      )
+    }
+
+    const totalPages = Math.ceil(totalCount / PAGE_SIZE)
+
+    return NextResponse.json({
+      conversations,
+      pagination: {
+        page,
+        pageSize: PAGE_SIZE,
+        totalCount,
+        totalPages,
+        hasPrevious: page > 1,
+        hasNext: page < totalPages,
+      },
+    })
   } catch (error) {
     console.error('CONVERSATIONS API ERROR:', error)
 
@@ -316,6 +342,18 @@ export async function POST(request: Request) {
     }
 
     const input = body as Record<string, unknown>
+
+    if (
+      Object.keys(input).length !== 2 ||
+      !Object.hasOwn(input, 'conversationId') ||
+      !Object.hasOwn(input, 'action')
+    ) {
+      return NextResponse.json(
+        { error: 'Invalid conversation action.' },
+        { status: 400 }
+      )
+    }
+
     const conversationId = input.conversationId
     const action = input.action
 

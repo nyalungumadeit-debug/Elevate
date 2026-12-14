@@ -24,6 +24,24 @@ type Conversation = {
   messageCount: number
 }
 
+type Pagination = {
+  page: number
+  pageSize: number
+  totalCount: number
+  totalPages: number
+  hasPrevious: boolean
+  hasNext: boolean
+}
+
+const EMPTY_PAGINATION: Pagination = {
+  page: 1,
+  pageSize: 50,
+  totalCount: 0,
+  totalPages: 0,
+  hasPrevious: false,
+  hasNext: false,
+}
+
 function formatDate(date: string) {
   return new Intl.DateTimeFormat('en-ZA', {
     timeZone: 'Africa/Johannesburg',
@@ -35,10 +53,12 @@ function formatDate(date: string) {
 export default function ConversationsPage() {
   const { selectedBusinessId, loading: businessLoading } = useBusiness()
   const activeBusinessId = useRef('')
+  const pageRequestId = useRef(0)
 
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [messages, setMessages] = useState<Message[]>([])
   const [selectedId, setSelectedId] = useState('')
+  const [pagination, setPagination] = useState<Pagination>(EMPTY_PAGINATION)
   const [mobileView, setMobileView] = useState<'list' | 'chat'>('list')
   const [loading, setLoading] = useState(true)
   const [messageLoading, setMessageLoading] = useState(false)
@@ -49,7 +69,12 @@ export default function ConversationsPage() {
   const [resuming, setResuming] = useState(false)
   const [notice, setNotice] = useState('')
 
-  const loadConversations = useCallback(async (businessId: string) => {
+  const loadConversations = useCallback(async (
+    businessId: string,
+    requestedPage = 1
+  ) => {
+    const requestId = ++pageRequestId.current
+
     try {
       setError('')
 
@@ -60,13 +85,16 @@ export default function ConversationsPage() {
         throw new Error('Please sign in to view conversations.')
       }
 
-      const response = await fetch('/api/conversations', {
-        headers: {
-          Authorization: `Bearer ${data.session.access_token}`,
-          'x-business-id': businessId,
-        },
-        cache: 'no-store',
-      })
+      const response = await fetch(
+        `/api/conversations?page=${requestedPage}`,
+        {
+          headers: {
+            Authorization: `Bearer ${data.session.access_token}`,
+            'x-business-id': businessId,
+          },
+          cache: 'no-store',
+        }
+      )
 
       const result = await response.json()
 
@@ -74,14 +102,19 @@ export default function ConversationsPage() {
         throw new Error(result.error || 'Unable to load conversations.')
       }
 
-      if (activeBusinessId.current !== businessId) return
+      if (
+        activeBusinessId.current !== businessId ||
+        pageRequestId.current !== requestId
+      ) return
 
       const loaded: Conversation[] = result.conversations ?? []
+
       setConversations(loaded)
+      setPagination(result.pagination ?? EMPTY_PAGINATION)
 
       if (loaded.length > 0) {
-        setSelectedId((current) =>
-          loaded.some((item) => item.id === current)
+        setSelectedId(current =>
+          loaded.some(item => item.id === current)
             ? current
             : loaded[0].id
         )
@@ -90,7 +123,10 @@ export default function ConversationsPage() {
         setMessages([])
       }
     } catch (err) {
-      if (activeBusinessId.current !== businessId) return
+      if (
+        activeBusinessId.current !== businessId ||
+        pageRequestId.current !== requestId
+      ) return
 
       setError(
         err instanceof Error ? err.message : 'Unable to load conversations.'
@@ -99,7 +135,10 @@ export default function ConversationsPage() {
       setSelectedId('')
       setMessages([])
     } finally {
-      if (activeBusinessId.current === businessId) {
+      if (
+        activeBusinessId.current === businessId &&
+        pageRequestId.current === requestId
+      ) {
         setLoading(false)
         setRefreshing(false)
       }
@@ -165,6 +204,7 @@ export default function ConversationsPage() {
       setConversations([])
       setMessages([])
       setSelectedId('')
+      setPagination(EMPTY_PAGINATION)
       setLoading(false)
       setMessageLoading(false)
       setError('Select a business to view its conversations.')
@@ -174,6 +214,7 @@ export default function ConversationsPage() {
     setConversations([])
     setMessages([])
     setSelectedId('')
+    setPagination(EMPTY_PAGINATION)
     setLoading(true)
     setMessageLoading(false)
     setError('')
@@ -181,7 +222,7 @@ export default function ConversationsPage() {
     setMessageDraft('')
     setMobileView('list')
 
-    void loadConversations(selectedBusinessId)
+    void loadConversations(selectedBusinessId, 1)
   }, [selectedBusinessId, businessLoading, loadConversations])
 
   useEffect(() => {
@@ -204,14 +245,22 @@ export default function ConversationsPage() {
     const businessId = selectedBusinessId
     setRefreshing(true)
 
-    await loadConversations(businessId)
+    await loadConversations(businessId, pagination.page)
+  }
 
+  async function handlePageChange(nextPage: number) {
     if (
-      selectedId &&
-      activeBusinessId.current === businessId
-    ) {
-      await loadMessages(selectedId, businessId)
-    }
+      !selectedBusinessId ||
+      loading ||
+      nextPage < 1 ||
+      nextPage > pagination.totalPages
+    ) return
+
+    setLoading(true)
+    setMessages([])
+    setMessageLoading(false)
+
+    await loadConversations(selectedBusinessId, nextPage)
   }
 
   async function handleSendMessage() {
@@ -259,7 +308,7 @@ export default function ConversationsPage() {
       setNotice('Message sent. AI is now paused for this conversation.')
 
       await loadMessages(conversationId, businessId)
-      await loadConversations(businessId)
+      await loadConversations(businessId, pagination.page)
     } catch (err) {
       if (activeBusinessId.current !== businessId) return
 
@@ -310,7 +359,7 @@ export default function ConversationsPage() {
 
       if (activeBusinessId.current !== businessId) return
 
-      await loadConversations(businessId)
+      await loadConversations(businessId, pagination.page)
 
       setNotice(
         'AI has been resumed. NexaFlow will handle future incoming messages automatically.'
@@ -336,7 +385,30 @@ export default function ConversationsPage() {
   }
 
   const selectedConversation = conversations.find(
-    (item) => item.id === selectedId
+    item => item.id === selectedId
+  )
+
+  const pageMessageCount = conversations.reduce(
+    (total, item) => total + item.messageCount,
+    0
+  )
+
+  const aiActiveCount = conversations.filter(
+    item => item.handling_mode === 'ai'
+  ).length
+
+  const humanCount = conversations.filter(
+    item => item.handling_mode === 'human'
+  ).length
+
+  const firstConversationNumber =
+    pagination.totalCount === 0
+      ? 0
+      : (pagination.page - 1) * pagination.pageSize + 1
+
+  const lastConversationNumber = Math.min(
+    pagination.page * pagination.pageSize,
+    pagination.totalCount
   )
 
   return (
@@ -370,35 +442,24 @@ export default function ConversationsPage() {
         <div style={styles.stats}>
           <div style={styles.statCard}>
             <p style={styles.statLabel}>Total Conversations</p>
-            <h2 style={styles.statNumber}>{conversations.length}</h2>
-          </div>
-
-          <div style={styles.statCard}>
-            <p style={styles.statLabel}>Total Messages</p>
             <h2 style={styles.statNumber}>
-              {conversations.reduce(
-                (total, item) => total + item.messageCount,
-                0
-              )}
+              {pagination.totalCount}
             </h2>
           </div>
 
           <div style={styles.statCard}>
-            <p style={styles.statLabel}>AI Active</p>
-            <h2 style={styles.statNumber}>
-              {conversations.filter(
-                (item) => item.handling_mode === 'ai'
-              ).length}
-            </h2>
+            <p style={styles.statLabel}>Messages (This Page)</p>
+            <h2 style={styles.statNumber}>{pageMessageCount}</h2>
           </div>
 
           <div style={styles.statCard}>
-            <p style={styles.statLabel}>Human Handling</p>
-            <h2 style={styles.statNumber}>
-              {conversations.filter(
-                (item) => item.handling_mode === 'human'
-              ).length}
-            </h2>
+            <p style={styles.statLabel}>AI Active (This Page)</p>
+            <h2 style={styles.statNumber}>{aiActiveCount}</h2>
+          </div>
+
+          <div style={styles.statCard}>
+            <p style={styles.statLabel}>Human (This Page)</p>
+            <h2 style={styles.statNumber}>{humanCount}</h2>
           </div>
         </div>
 
@@ -416,7 +477,9 @@ export default function ConversationsPage() {
           <div className="conversation-panel" style={styles.conversationPanel}>
             <div style={styles.panelHeader}>
               <h2 style={styles.panelHeading}>Customers</h2>
-              <span style={styles.countBadge}>{conversations.length}</span>
+              <span style={styles.countBadge}>
+                {pagination.totalCount}
+              </span>
             </div>
 
             {loading || businessLoading ? (
@@ -426,7 +489,7 @@ export default function ConversationsPage() {
                 No WhatsApp conversations found yet.
               </p>
             ) : (
-              conversations.map((conversation) => (
+              conversations.map(conversation => (
                 <button
                   type="button"
                   key={conversation.id}
@@ -477,6 +540,45 @@ export default function ConversationsPage() {
                   </div>
                 </button>
               ))
+            )}
+
+            {!loading && pagination.totalPages > 1 && (
+              <div style={styles.pagination}>
+                <p style={styles.paginationInfo}>
+                  Showing {firstConversationNumber}–{lastConversationNumber}
+                  {' '}of {pagination.totalCount}
+                </p>
+
+                <div style={styles.paginationControls}>
+                  <button
+                    type="button"
+                    onClick={() => void handlePageChange(pagination.page - 1)}
+                    disabled={!pagination.hasPrevious || loading}
+                    style={{
+                      ...styles.pageButton,
+                      opacity: !pagination.hasPrevious ? 0.4 : 1,
+                    }}
+                  >
+                    ← Previous
+                  </button>
+
+                  <span style={styles.pageNumber}>
+                    Page {pagination.page} of {pagination.totalPages}
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={() => void handlePageChange(pagination.page + 1)}
+                    disabled={!pagination.hasNext || loading}
+                    style={{
+                      ...styles.pageButton,
+                      opacity: !pagination.hasNext ? 0.4 : 1,
+                    }}
+                  >
+                    Next →
+                  </button>
+                </div>
+              </div>
             )}
           </div>
 
@@ -539,7 +641,7 @@ export default function ConversationsPage() {
                       No messages in this conversation.
                     </p>
                   ) : (
-                    messages.map((message) => (
+                    messages.map(message => (
                       <div
                         key={message.id}
                         style={{
@@ -583,9 +685,7 @@ export default function ConversationsPage() {
                   <div style={styles.replyControls}>
                     <textarea
                       value={messageDraft}
-                      onChange={(event) =>
-                        setMessageDraft(event.target.value)
-                      }
+                      onChange={event => setMessageDraft(event.target.value)}
                       onKeyDown={handleMessageKeyDown}
                       placeholder="Type your WhatsApp message..."
                       disabled={sending}
@@ -599,8 +699,7 @@ export default function ConversationsPage() {
                       disabled={!messageDraft.trim() || sending}
                       style={{
                         ...styles.sendButton,
-                        opacity:
-                          !messageDraft.trim() || sending ? 0.5 : 1,
+                        opacity: !messageDraft.trim() || sending ? 0.5 : 1,
                         cursor:
                           !messageDraft.trim() || sending
                             ? 'not-allowed'
@@ -851,6 +950,38 @@ const styles: Record<string, CSSProperties> = {
     fontSize: '11px',
     fontWeight: 600,
     whiteSpace: 'nowrap',
+  },
+  pagination: {
+    padding: '16px',
+    borderTop: '1px solid #1d293d',
+    background: '#0d1728',
+  },
+  paginationInfo: {
+    color: '#9aa9bf',
+    fontSize: '12px',
+    textAlign: 'center',
+    margin: '0 0 12px',
+  },
+  paginationControls: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: '8px',
+  },
+  pageButton: {
+    padding: '9px 11px',
+    background: '#1d3760',
+    color: '#ffffff',
+    border: '1px solid #304b70',
+    borderRadius: '7px',
+    fontSize: '12px',
+    fontWeight: 600,
+    cursor: 'pointer',
+  },
+  pageNumber: {
+    color: '#aab6c9',
+    fontSize: '12px',
   },
   messagePanel: {
     minWidth: 0,
