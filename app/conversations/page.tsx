@@ -542,42 +542,44 @@ export default function ConversationsPage() {
               ))
             )}
 
-            {!loading && pagination.totalPages > 1 && (
+            {!loading && pagination.totalCount > 0 && (
               <div style={styles.pagination}>
                 <p style={styles.paginationInfo}>
                   Showing {firstConversationNumber}–{lastConversationNumber}
                   {' '}of {pagination.totalCount}
                 </p>
 
-                <div style={styles.paginationControls}>
-                  <button
-                    type="button"
-                    onClick={() => void handlePageChange(pagination.page - 1)}
-                    disabled={!pagination.hasPrevious || loading}
-                    style={{
-                      ...styles.pageButton,
-                      opacity: !pagination.hasPrevious ? 0.4 : 1,
-                    }}
-                  >
-                    ← Previous
-                  </button>
+                {pagination.totalPages > 1 && (
+                  <div style={styles.paginationControls}>
+                    <button
+                      type="button"
+                      onClick={() => void handlePageChange(pagination.page - 1)}
+                      disabled={!pagination.hasPrevious || loading}
+                      style={{
+                        ...styles.pageButton,
+                        opacity: !pagination.hasPrevious ? 0.4 : 1,
+                      }}
+                    >
+                      ← Previous
+                    </button>
 
-                  <span style={styles.pageNumber}>
-                    Page {pagination.page} of {pagination.totalPages}
-                  </span>
+                    <span style={styles.pageNumber}>
+                      Page {pagination.page} of {pagination.totalPages}
+                    </span>
 
-                  <button
-                    type="button"
-                    onClick={() => void handlePageChange(pagination.page + 1)}
-                    disabled={!pagination.hasNext || loading}
-                    style={{
-                      ...styles.pageButton,
-                      opacity: !pagination.hasNext ? 0.4 : 1,
-                    }}
-                  >
-                    Next →
-                  </button>
-                </div>
+                    <button
+                      type="button"
+                      onClick={() => void handlePageChange(pagination.page + 1)}
+                      disabled={!pagination.hasNext || loading}
+                      style={{
+                        ...styles.pageButton,
+                        opacity: !pagination.hasNext ? 0.4 : 1,
+                      }}
+                    >
+                      Next →
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
