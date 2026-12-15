@@ -33,6 +33,8 @@ type Pagination = {
   hasNext: boolean
 }
 
+type ConsentSource = 'website_form' | 'written' | 'verbal'
+
 const EMPTY_PAGINATION: Pagination = {
   page: 1,
   pageSize: 50,
@@ -52,14 +54,15 @@ function formatDate(date: string) {
 
 export default function ConversationsPage() {
   const { selectedBusinessId, loading: businessLoading } = useBusiness()
- const activeBusinessId = useRef('')
-const pageRequestId = useRef(0)
 
-const sendRequestRef = useRef<{
-  conversationId: string
-  message: string
-  id: string
-} | null>(null)
+  const activeBusinessId = useRef('')
+  const pageRequestId = useRef(0)
+
+  const sendRequestRef = useRef<{
+    conversationId: string
+    message: string
+    id: string
+  } | null>(null)
 
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [messages, setMessages] = useState<Message[]>([])
@@ -74,6 +77,14 @@ const sendRequestRef = useRef<{
   const [sending, setSending] = useState(false)
   const [resuming, setResuming] = useState(false)
   const [notice, setNotice] = useState('')
+
+  // WhatsApp marketing consent state
+  const [consentLoading, setConsentLoading] = useState(false)
+  const [consentSaving, setConsentSaving] = useState(false)
+  const [marketingOptIn, setMarketingOptIn] = useState(false)
+  const [consentSource, setConsentSource] = useState<ConsentSource>('written')
+  const [consentConfirmed, setConsentConfirmed] = useState(false)
+  const [consentUpdatedAt, setConsentUpdatedAt] = useState<string | null>(null)
 
   const loadConversations = useCallback(async (
     businessId: string,
@@ -245,6 +256,77 @@ const sendRequestRef = useRef<{
     loadMessages,
   ])
 
+  // Load consent whenever the selected customer changes.
+  useEffect(() => {
+    let cancelled = false
+
+    async function loadConsent() {
+      if (!selectedId || !selectedBusinessId || businessLoading) {
+        setMarketingOptIn(false)
+        setConsentUpdatedAt(null)
+        setConsentConfirmed(false)
+        setConsentLoading(false)
+        return
+      }
+
+      setConsentLoading(true)
+      setMarketingOptIn(false)
+      setConsentUpdatedAt(null)
+      setConsentConfirmed(false)
+
+      try {
+        const { data, error: sessionError } =
+          await supabase.auth.getSession()
+
+        if (sessionError || !data.session) {
+          throw new Error('Your session has expired. Please sign in again.')
+        }
+
+        const response = await fetch(
+          `/api/whatsapp/consent?conversationId=${encodeURIComponent(selectedId)}`,
+          {
+            headers: {
+              Authorization: `Bearer ${data.session.access_token}`,
+              'x-business-id': selectedBusinessId,
+            },
+            cache: 'no-store',
+          }
+        )
+
+        const result = await response.json()
+
+        if (!response.ok) {
+          throw new Error(result.error || 'Could not load consent status.')
+        }
+
+        if (!cancelled) {
+          setMarketingOptIn(result.consent?.marketing_opt_in === true)
+          setConsentUpdatedAt(
+            result.consent?.marketing_opt_in_at ||
+            result.consent?.updated_at ||
+            null
+          )
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setNotice(
+            err instanceof Error
+              ? err.message
+              : 'Could not load consent status.'
+          )
+        }
+      } finally {
+        if (!cancelled) setConsentLoading(false)
+      }
+    }
+
+    void loadConsent()
+
+    return () => {
+      cancelled = true
+    }
+  }, [selectedId, selectedBusinessId, businessLoading])
+
   async function handleRefresh() {
     if (!selectedBusinessId) return
 
@@ -270,100 +352,97 @@ const sendRequestRef = useRef<{
   }
 
   async function handleSendMessage() {
-  const message = messageDraft.trim()
-  const businessId = selectedBusinessId
+    const message = messageDraft.trim()
+    const businessId = selectedBusinessId
 
-  if (!message || !selectedId || !businessId || sending) return
+    if (!message || !selectedId || !businessId || sending) return
 
-  const conversationId = selectedId
+    const conversationId = selectedId
 
-  // Reuse the same request ID when retrying an identical uncertain send.
-  if (
-    !sendRequestRef.current ||
-    sendRequestRef.current.conversationId !== conversationId ||
-    sendRequestRef.current.message !== message
-  ) {
-    sendRequestRef.current = {
-      conversationId,
-      message,
-      id: crypto.randomUUID(),
-    }
-  }
-
-  const clientRequestId = sendRequestRef.current.id
-  let requestAttempted = false
-
-  setSending(true)
-  setError('')
-  setNotice('')
-
-  try {
-    const { data, error: sessionError } =
-      await supabase.auth.getSession()
-
-    if (sessionError || !data.session) {
-      throw new Error('Please sign in again.')
-    }
-
-    requestAttempted = true
-
-    const response = await fetch('/api/whatsapp/send', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${data.session.access_token}`,
-        'x-business-id': businessId,
-      },
-      body: JSON.stringify({
+    // Reuse the same request ID when retrying an identical uncertain send.
+    if (
+      !sendRequestRef.current ||
+      sendRequestRef.current.conversationId !== conversationId ||
+      sendRequestRef.current.message !== message
+    ) {
+      sendRequestRef.current = {
         conversationId,
         message,
-        clientRequestId,
-      }),
-    })
+        id: crypto.randomUUID(),
+      }
+    }
 
-    const result = await response.json()
+    const clientRequestId = sendRequestRef.current.id
+    let requestAttempted = false
 
-    if (!response.ok) {
-      // Keep the ID for uncertain or already-processing requests.
-      // This prevents a retry from creating a second send.
-      if (!result.outcomeUnknown && response.status !== 409) {
+    setSending(true)
+    setError('')
+    setNotice('')
+
+    try {
+      const { data, error: sessionError } =
+        await supabase.auth.getSession()
+
+      if (sessionError || !data.session) {
+        throw new Error('Please sign in again.')
+      }
+
+      requestAttempted = true
+
+      const response = await fetch('/api/whatsapp/send', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${data.session.access_token}`,
+          'x-business-id': businessId,
+        },
+        body: JSON.stringify({
+          conversationId,
+          message,
+          clientRequestId,
+        }),
+      })
+
+      const result = await response.json()
+
+      if (!response.ok) {
+        if (!result.outcomeUnknown && response.status !== 409) {
+          sendRequestRef.current = null
+        }
+
+        throw new Error(result.error || 'Unable to send message.')
+      }
+
+      sendRequestRef.current = null
+
+      if (activeBusinessId.current !== businessId) return
+
+      setMessageDraft('')
+      setNotice(
+        result.alreadyProcessed
+          ? 'This message was already processed. AI remains paused for this conversation.'
+          : result.historySaved === false
+            ? 'Message sent and AI paused, but the conversation history could not be saved. Please refresh.'
+            : 'Message sent. AI is now paused for this conversation.'
+      )
+
+      await loadMessages(conversationId, businessId)
+      await loadConversations(businessId, pagination.page)
+    } catch (err) {
+      if (!requestAttempted) {
         sendRequestRef.current = null
       }
 
-      throw new Error(result.error || 'Unable to send message.')
+      if (activeBusinessId.current !== businessId) return
+
+      setError(
+        err instanceof Error ? err.message : 'Unable to send message.'
+      )
+    } finally {
+      setSending(false)
     }
-
-    sendRequestRef.current = null
-
-    if (activeBusinessId.current !== businessId) return
-
-    setMessageDraft('')
-    setNotice(
-      result.alreadyProcessed
-        ? 'This message was already processed. AI remains paused for this conversation.'
-        : result.historySaved === false
-          ? 'Message sent and AI paused, but the conversation history could not be saved. Please refresh.'
-          : 'Message sent. AI is now paused for this conversation.'
-    )
-
-    await loadMessages(conversationId, businessId)
-    await loadConversations(businessId, pagination.page)
-  } catch (err) {
-    // If the network failed after the request started, preserve its ID.
-    // A retry with the same ID cannot send the message a second time.
-    if (!requestAttempted) {
-      sendRequestRef.current = null
-    }
-
-    if (activeBusinessId.current !== businessId) return
-
-    setError(
-      err instanceof Error ? err.message : 'Unable to send message.'
-    )
-  } finally {
-    setSending(false)
   }
-}
+
   async function handleResumeAI() {
     const businessId = selectedBusinessId
     const conversationId = selectedId
@@ -416,6 +495,111 @@ const sendRequestRef = useRef<{
       )
     } finally {
       setResuming(false)
+    }
+  }
+
+  async function handleSaveConsent() {
+    if (!selectedId || !selectedBusinessId || !consentConfirmed) {
+      setNotice(
+        'Confirm that the customer explicitly agreed before saving consent.'
+      )
+      return
+    }
+
+    setConsentSaving(true)
+    setNotice('')
+    setError('')
+
+    try {
+      const { data, error: sessionError } =
+        await supabase.auth.getSession()
+
+      if (sessionError || !data.session) {
+        throw new Error('Your session has expired. Please sign in again.')
+      }
+
+      const response = await fetch('/api/whatsapp/consent', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${data.session.access_token}`,
+          'x-business-id': selectedBusinessId,
+        },
+        body: JSON.stringify({
+          conversationId: selectedId,
+          marketingOptIn: true,
+          consentSource,
+        }),
+      })
+
+      const result = await response.json()
+
+      if (!response.ok) {
+        throw new Error(result.error || 'Could not save consent.')
+      }
+
+      setMarketingOptIn(true)
+      setConsentUpdatedAt(
+        result.consent?.marketing_opt_in_at ||
+        result.consent?.updated_at ||
+        new Date().toISOString()
+      )
+      setConsentConfirmed(false)
+      setNotice('Customer marketing consent saved.')
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Could not save consent.'
+      )
+    } finally {
+      setConsentSaving(false)
+    }
+  }
+
+  async function handleWithdrawConsent() {
+    if (!selectedId || !selectedBusinessId) return
+
+    setConsentSaving(true)
+    setNotice('')
+    setError('')
+
+    try {
+      const { data, error: sessionError } =
+        await supabase.auth.getSession()
+
+      if (sessionError || !data.session) {
+        throw new Error('Your session has expired. Please sign in again.')
+      }
+
+      const response = await fetch('/api/whatsapp/consent', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${data.session.access_token}`,
+          'x-business-id': selectedBusinessId,
+        },
+        body: JSON.stringify({
+          conversationId: selectedId,
+          marketingOptIn: false,
+          consentSource: 'other',
+        }),
+      })
+
+      const result = await response.json()
+
+      if (!response.ok) {
+        throw new Error(result.error || 'Could not withdraw consent.')
+      }
+
+      setMarketingOptIn(false)
+      setConsentUpdatedAt(null)
+      setConsentConfirmed(false)
+      setNotice('Marketing consent withdrawn.')
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Could not withdraw consent.'
+      )
+    } finally {
+      setConsentSaving(false)
     }
   }
 
@@ -723,6 +907,133 @@ const sendRequestRef = useRef<{
                       </div>
                     ))
                   )}
+                </div>
+
+                {/* WhatsApp marketing consent controls */}
+                <div style={styles.consentArea}>
+                  <div style={styles.consentHeader}>
+                    <div>
+                      <h3 style={styles.consentTitle}>
+                        WhatsApp Marketing Consent
+                      </h3>
+
+                      <p style={styles.consentDescription}>
+                        {consentLoading
+                          ? 'Checking customer consent...'
+                          : marketingOptIn
+                            ? 'Marketing consent is recorded for this customer.'
+                            : 'No marketing consent is currently recorded.'}
+                      </p>
+
+                      {consentUpdatedAt && (
+                        <p style={styles.consentTimestamp}>
+                          Last recorded: {formatDate(consentUpdatedAt)}
+                        </p>
+                      )}
+                    </div>
+
+                    <span
+                      style={
+                        consentLoading
+                          ? styles.consentPendingBadge
+                          : marketingOptIn
+                            ? styles.consentActiveBadge
+                            : styles.consentInactiveBadge
+                      }
+                    >
+                      {consentLoading
+                        ? 'Checking'
+                        : marketingOptIn
+                          ? 'Opted In'
+                          : 'Not Opted In'}
+                    </span>
+                  </div>
+
+                  {!marketingOptIn && (
+                    <>
+                      <label style={styles.consentLabel}>
+                        Consent source
+                      </label>
+
+                      <select
+                        value={consentSource}
+                        onChange={event =>
+                          setConsentSource(event.target.value as ConsentSource)
+                        }
+                        disabled={consentSaving || consentLoading}
+                        style={styles.consentSelect}
+                      >
+                        <option value="website_form">Website form</option>
+                        <option value="written">Written consent</option>
+                        <option value="verbal">Verbal consent</option>
+                      </select>
+
+                      <label style={styles.consentCheckboxLabel}>
+                        <input
+                          type="checkbox"
+                          checked={consentConfirmed}
+                          onChange={event =>
+                            setConsentConfirmed(event.target.checked)
+                          }
+                          disabled={consentSaving || consentLoading}
+                        />
+                        <span>
+                          I confirm that this customer explicitly agreed to
+                          receive WhatsApp marketing messages.
+                        </span>
+                      </label>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveConsent()}
+                        disabled={
+                          !consentConfirmed ||
+                          consentSaving ||
+                          consentLoading
+                        }
+                        style={{
+                          ...styles.consentSaveButton,
+                          opacity:
+                            !consentConfirmed ||
+                            consentSaving ||
+                            consentLoading
+                              ? 0.5
+                              : 1,
+                          cursor:
+                            !consentConfirmed ||
+                            consentSaving ||
+                            consentLoading
+                              ? 'not-allowed'
+                              : 'pointer',
+                        }}
+                      >
+                        {consentSaving
+                          ? 'Saving...'
+                          : 'Record Marketing Consent'}
+                      </button>
+                    </>
+                  )}
+
+                  {marketingOptIn && (
+                    <button
+                      type="button"
+                      onClick={() => void handleWithdrawConsent()}
+                      disabled={consentSaving || consentLoading}
+                      style={{
+                        ...styles.consentWithdrawButton,
+                        opacity: consentSaving || consentLoading ? 0.5 : 1,
+                      }}
+                    >
+                      {consentSaving
+                        ? 'Updating...'
+                        : 'Withdraw Marketing Consent'}
+                    </button>
+                  )}
+
+                  <p style={styles.consentFootnote}>
+                    Only record consent when the customer has genuinely
+                    agreed to receive marketing messages.
+                  </p>
                 </div>
 
                 <div style={styles.replyArea}>
@@ -1114,6 +1425,116 @@ const styles: Record<string, CSSProperties> = {
     color: '#a5b5ca',
     fontSize: '10px',
     textAlign: 'right',
+  },
+  consentArea: {
+    padding: '18px 20px',
+    borderTop: '1px solid #1d293d',
+    borderBottom: '1px solid #1d293d',
+    background: '#101d30',
+  },
+  consentHeader: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    flexWrap: 'wrap',
+    gap: '12px',
+    marginBottom: '14px',
+  },
+  consentTitle: {
+    color: '#ffffff',
+    fontSize: '14px',
+    margin: '0 0 6px',
+  },
+  consentDescription: {
+    color: '#aab6c9',
+    fontSize: '12px',
+    margin: 0,
+    lineHeight: 1.5,
+  },
+  consentTimestamp: {
+    color: '#71819b',
+    fontSize: '11px',
+    margin: '6px 0 0',
+  },
+  consentActiveBadge: {
+    color: '#4ade80',
+    background: '#123426',
+    borderRadius: '20px',
+    padding: '6px 10px',
+    fontSize: '11px',
+    fontWeight: 600,
+    whiteSpace: 'nowrap',
+  },
+  consentInactiveBadge: {
+    color: '#fbbf24',
+    background: '#493512',
+    borderRadius: '20px',
+    padding: '6px 10px',
+    fontSize: '11px',
+    fontWeight: 600,
+    whiteSpace: 'nowrap',
+  },
+  consentPendingBadge: {
+    color: '#9dc5ff',
+    background: '#1d3760',
+    borderRadius: '20px',
+    padding: '6px 10px',
+    fontSize: '11px',
+    fontWeight: 600,
+    whiteSpace: 'nowrap',
+  },
+  consentLabel: {
+    display: 'block',
+    color: '#aab6c9',
+    fontSize: '12px',
+    marginBottom: '7px',
+  },
+  consentSelect: {
+    display: 'block',
+    width: '100%',
+    maxWidth: '320px',
+    padding: '10px',
+    marginBottom: '12px',
+    background: '#111a2b',
+    color: '#ffffff',
+    border: '1px solid #30415c',
+    borderRadius: '7px',
+    fontSize: '13px',
+  },
+  consentCheckboxLabel: {
+    display: 'flex',
+    alignItems: 'flex-start',
+    gap: '9px',
+    color: '#c4cede',
+    fontSize: '12px',
+    lineHeight: 1.5,
+    marginBottom: '12px',
+    cursor: 'pointer',
+  },
+  consentSaveButton: {
+    padding: '10px 15px',
+    background: '#2878ed',
+    color: '#ffffff',
+    border: 'none',
+    borderRadius: '7px',
+    fontSize: '12px',
+    fontWeight: 600,
+  },
+  consentWithdrawButton: {
+    padding: '10px 15px',
+    background: 'transparent',
+    color: '#f87171',
+    border: '1px solid #713044',
+    borderRadius: '7px',
+    fontSize: '12px',
+    fontWeight: 600,
+    cursor: 'pointer',
+  },
+  consentFootnote: {
+    color: '#71819b',
+    fontSize: '11px',
+    lineHeight: 1.5,
+    margin: '12px 0 0',
   },
   replyArea: {
     padding: '16px 20px',
