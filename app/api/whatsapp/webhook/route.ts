@@ -46,50 +46,42 @@ export async function POST(request: Request) {
 
     const data = JSON.parse(body)
 
-    // Skip status notifications and unsupported events.
-    const hasIncomingMessages = (data.entry ?? []).some(
-      (entry: any) =>
-        (entry.changes ?? []).some(
-          (change: any) =>
-            Array.isArray(change.value?.messages) &&
-            change.value.messages.length > 0
-        )
+    const entries = data.entry ?? []
+
+    const hasIncomingMessages = entries.some((entry: any) =>
+      (entry.changes ?? []).some(
+        (change: any) =>
+          Array.isArray(change.value?.messages) &&
+          change.value.messages.length > 0
+      )
     )
 
-    if (!hasIncomingMessages) {
+    const hasStatuses = entries.some((entry: any) =>
+      (entry.changes ?? []).some(
+        (change: any) =>
+          Array.isArray(change.value?.statuses) &&
+          change.value.statuses.length > 0
+      )
+    )
+
+    if (!hasIncomingMessages && !hasStatuses) {
       return Response.json({
         success: true,
-        skipped: 'no_incoming_messages',
+        skipped: 'no_messages_or_statuses',
       })
     }
 
-    const apiKey = process.env.OPENAI_API_KEY?.trim()
-    const accessToken = process.env.WHATSAPP_ACCESS_TOKEN?.trim()
-    const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim()
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim()
-    const supabaseSecret = process.env.SUPABASE_SECRET_KEY?.trim()
-    const userId = process.env.NEXAFLOW_TEST_USER_ID?.trim()
-    const businessId =
-      process.env.NEXAFLOW_WHATSAPP_BUSINESS_ID?.trim()
+    const phoneNumberId =
+      process.env.WHATSAPP_PHONE_NUMBER_ID?.trim()
+    const supabaseUrl =
+      process.env.NEXT_PUBLIC_SUPABASE_URL?.trim()
+    const supabaseSecret =
+      process.env.SUPABASE_SECRET_KEY?.trim()
 
-    if (
-      !apiKey ||
-      !accessToken ||
-      !phoneNumberId ||
-      !supabaseUrl ||
-      !supabaseSecret ||
-      !userId ||
-      !businessId
-    ) {
+    if (!phoneNumberId || !supabaseUrl || !supabaseSecret) {
       console.error('WhatsApp or Supabase configuration is incomplete.')
       return new Response('Server configuration error', { status: 500 })
     }
-
-    const openai = new OpenAI({
-      apiKey,
-      timeout: 60000,
-      maxRetries: 1,
-    })
 
     const supabaseClientStart = Date.now()
 
@@ -103,7 +95,161 @@ export async function POST(request: Request) {
     const supabaseClientDurationMs =
       Date.now() - supabaseClientStart
 
-    for (const entry of data.entry ?? []) {
+    // Process delivery-status notifications.
+    let statusesProcessed = 0
+
+    for (const entry of entries) {
+      for (const change of entry.changes ?? []) {
+        const value = change.value
+
+        if (
+          value?.statuses?.length &&
+          value.metadata?.phone_number_id !== phoneNumberId
+        ) {
+          console.error('Webhook phone number ID did not match.')
+
+          return new Response('Unexpected WhatsApp phone number', {
+            status: 403,
+          })
+        }
+
+        for (const status of value?.statuses ?? []) {
+          const messageId = status.id
+          const newStatus = status.status
+
+          if (
+            !messageId ||
+            !['sent', 'delivered', 'read', 'failed'].includes(newStatus)
+          ) {
+            continue
+          }
+
+          const timestampSeconds = Number(status.timestamp)
+
+          const statusDate =
+            Number.isFinite(timestampSeconds) && timestampSeconds > 0
+              ? new Date(timestampSeconds * 1000).toISOString()
+              : new Date().toISOString()
+
+          const errorDetails = status.errors?.[0]
+
+          const deliveryError =
+            newStatus === 'failed'
+              ? [
+                  errorDetails?.title,
+                  errorDetails?.message,
+                  errorDetails?.error_data?.details,
+                ]
+                  .filter(Boolean)
+                  .join(' | ') ||
+                (errorDetails?.code
+                  ? `WhatsApp error code: ${errorDetails.code}`
+                  : 'WhatsApp reported a delivery failure.')
+              : null
+
+          const { data: existingMessage, error: lookupError } =
+            await supabase
+              .from('whatsapp_messages')
+              .select('id, delivery_status, delivery_status_at')
+              .eq('whatsapp_message_id', messageId)
+              .eq('direction', 'outgoing')
+              .maybeSingle()
+
+          if (lookupError) {
+            throw new Error(
+              `Delivery status lookup failed: ${lookupError.message}`
+            )
+          }
+
+          if (!existingMessage) {
+            console.warn(
+              'WhatsApp delivery status received before its message was saved:',
+              messageId
+            )
+            continue
+          }
+
+          const statusRank: Record<string, number> = {
+            sent: 1,
+            failed: 2,
+            delivered: 3,
+            read: 4,
+          }
+
+          const currentStatus = existingMessage.delivery_status
+          const currentRank = currentStatus
+            ? statusRank[currentStatus] ?? 0
+            : 0
+          const newRank = statusRank[newStatus]
+
+          const currentTimestamp = existingMessage.delivery_status_at
+            ? new Date(existingMessage.delivery_status_at).getTime()
+            : 0
+
+          const incomingTimestamp = new Date(statusDate).getTime()
+
+          // Ignore older or less advanced status notifications.
+          if (
+            currentStatus &&
+            (newRank < currentRank ||
+              (newRank === currentRank &&
+                incomingTimestamp < currentTimestamp))
+          ) {
+            continue
+          }
+
+          const { error: updateError } = await supabase
+            .from('whatsapp_messages')
+            .update({
+              delivery_status: newStatus,
+              delivery_status_at: statusDate,
+              delivery_error: deliveryError,
+            })
+            .eq('id', existingMessage.id)
+            .eq('direction', 'outgoing')
+
+          if (updateError) {
+            throw new Error(
+              `Delivery status update failed: ${updateError.message}`
+            )
+          }
+
+          statusesProcessed++
+
+          console.log(
+            'WhatsApp delivery status updated:',
+            newStatus
+          )
+        }
+      }
+    }
+
+    // Status-only notifications do not need OpenAI or a WhatsApp send token.
+    if (!hasIncomingMessages) {
+      return Response.json({
+        success: true,
+        statusesProcessed,
+      })
+    }
+
+    const apiKey = process.env.OPENAI_API_KEY?.trim()
+    const accessToken = process.env.WHATSAPP_ACCESS_TOKEN?.trim()
+    const userId = process.env.NEXAFLOW_TEST_USER_ID?.trim()
+    const businessId =
+      process.env.NEXAFLOW_WHATSAPP_BUSINESS_ID?.trim()
+
+    if (!apiKey || !accessToken || !userId || !businessId) {
+      console.error('WhatsApp AI configuration is incomplete.')
+      return new Response('Server configuration error', { status: 500 })
+    }
+
+    const openai = new OpenAI({
+      apiKey,
+      timeout: 60000,
+      maxRetries: 1,
+    })
+
+    for (const entry of entries) {
       for (const change of entry.changes ?? []) {
         const value = change.value
 
@@ -418,7 +564,10 @@ export async function POST(request: Request) {
       }
     }
 
-    return Response.json({ success: true })
+    return Response.json({
+      success: true,
+      statusesProcessed,
+    })
   } catch (error) {
     console.error('WhatsApp webhook error:', error)
 
