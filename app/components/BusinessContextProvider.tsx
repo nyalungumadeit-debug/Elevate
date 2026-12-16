@@ -35,13 +35,13 @@ export function BusinessProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
-  const setSelectedBusinessId = (id: string) => {
+  const setSelectedBusinessId = useCallback((id: string) => {
     setSelectedBusinessIdState(id)
 
     if (typeof window !== 'undefined') {
       localStorage.setItem('nexaflow-business-id', id)
     }
-  }
+  }, [])
 
   const refreshBusinesses = useCallback(async () => {
     setLoading(true)
@@ -83,9 +83,9 @@ export function BusinessProvider({ children }: { children: ReactNode }) {
 
       if (membershipError) throw membershipError
 
-      const businessIds = (memberships || []).map(
-        (membership) => membership.business_id
-      )
+      const businessIds = (memberships || [])
+        .map((membership) => membership.business_id)
+        .filter(Boolean)
 
       if (businessIds.length === 0) {
         setBusinesses([])
@@ -112,7 +112,11 @@ export function BusinessProvider({ children }: { children: ReactNode }) {
 
       setBusinesses(result)
 
-      const savedId = localStorage.getItem('nexaflow-business-id')
+      const savedId =
+        typeof window !== 'undefined'
+          ? localStorage.getItem('nexaflow-business-id')
+          : null
+
       const savedBusinessExists = result.some(
         (business) => business.id === savedId
       )
@@ -132,18 +136,18 @@ export function BusinessProvider({ children }: { children: ReactNode }) {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [setSelectedBusinessId])
 
   useEffect(() => {
     void refreshBusinesses()
 
     const {
-  data: { subscription },
-} = supabase.auth.onAuthStateChange(() => {
-  setTimeout(() => {
-    void refreshBusinesses()
-  }, 0)
-})
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange(() => {
+      setTimeout(() => {
+        void refreshBusinesses()
+      }, 0)
+    })
 
     return () => subscription.unsubscribe()
   }, [refreshBusinesses])
