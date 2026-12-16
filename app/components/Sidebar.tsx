@@ -22,6 +22,14 @@ export default function Sidebar({ active }: { active: string }) {
     error,
   } = useBusiness()
 
+  const businessNameCounts = businesses.reduce<Record<string, number>>(
+    (counts, business) => {
+      counts[business.name] = (counts[business.name] || 0) + 1
+      return counts
+    },
+    {}
+  )
+
   const handleSignOut = async () => {
     const { error } = await supabase.auth.signOut()
 
@@ -40,26 +48,46 @@ export default function Sidebar({ active }: { active: string }) {
       </h2>
 
       <div className="nexaflow-business-selector">
-        <label htmlFor="business-select">CURRENT BUSINESS</label>
+        <label>CURRENT BUSINESS</label>
 
-        <select
-          id="business-select"
-          value={selectedBusinessId}
-          onChange={(event) => setSelectedBusinessId(event.target.value)}
-          disabled={loading || businesses.length === 0}
-        >
-          {loading && <option value="">Loading businesses...</option>}
+        {loading ? (
+          <p className="nexaflow-business-loading">Loading businesses...</p>
+        ) : businesses.length === 0 ? (
+          <p className="nexaflow-business-loading">No businesses found</p>
+        ) : (
+          <div className="nexaflow-business-list">
+            {businesses.map((business, index) => {
+              const selected = selectedBusinessId === business.id
+              const duplicateName = businessNameCounts[business.name] > 1
 
-          {!loading && businesses.length === 0 && (
-            <option value="">No businesses found</option>
-          )}
+              return (
+                <button
+                  key={business.id}
+                  type="button"
+                  className={`nexaflow-business-option ${
+                    selected ? 'selected' : ''
+                  }`}
+                  onClick={() => setSelectedBusinessId(business.id)}
+                  aria-pressed={selected}
+                >
+                  <span className="nexaflow-business-name">
+                    {business.name}
+                  </span>
 
-          {businesses.map((business) => (
-            <option key={business.id} value={business.id}>
-              {business.name}
-            </option>
-          ))}
-        </select>
+                  <span className="nexaflow-business-details">
+                    {duplicateName
+                      ? `Workspace ${index + 1} · ${business.role}`
+                      : business.role}
+                  </span>
+
+                  {selected && (
+                    <span className="nexaflow-business-check">✓</span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        )}
 
         {error && <p className="nexaflow-business-error">{error}</p>}
       </div>
@@ -126,29 +154,64 @@ export default function Sidebar({ active }: { active: string }) {
           margin-bottom: 9px;
         }
 
-        .nexaflow-business-selector select {
+        .nexaflow-business-list {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+        }
+
+        .nexaflow-business-option {
+          position: relative;
           width: 100%;
           box-sizing: border-box;
-          padding: 11px;
-          color: #fff;
+          display: flex;
+          flex-direction: column;
+          align-items: flex-start;
+          gap: 5px;
+          padding: 12px;
+          color: #c0cce0;
           background: #111d31;
           border: 1px solid #30476a;
           border-radius: 8px;
-          font-size: 14px;
-          outline: none;
+          text-align: left;
+          cursor: pointer;
         }
 
-        .nexaflow-business-selector select:focus {
+        .nexaflow-business-option:hover {
+          background: #1a2b46;
           border-color: #3985ff;
         }
 
-        .nexaflow-business-selector select:disabled {
-          opacity: 0.65;
+        .nexaflow-business-option.selected {
+          background: #1d3760;
+          border-color: #3985ff;
         }
 
-        .nexaflow-business-selector option {
+        .nexaflow-business-name {
           color: #fff;
-          background: #111d31;
+          font-size: 14px;
+          font-weight: 600;
+          padding-right: 20px;
+        }
+
+        .nexaflow-business-details {
+          color: #8d9bb1;
+          font-size: 11px;
+          text-transform: capitalize;
+        }
+
+        .nexaflow-business-check {
+          position: absolute;
+          right: 12px;
+          top: 12px;
+          color: #65a3ff;
+          font-size: 16px;
+          font-weight: bold;
+        }
+
+        .nexaflow-business-loading {
+          color: #8d9bb1;
+          font-size: 13px;
         }
 
         .nexaflow-business-error {
