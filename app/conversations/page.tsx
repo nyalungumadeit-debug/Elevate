@@ -243,18 +243,29 @@ export default function ConversationsPage() {
   }, [selectedBusinessId, businessLoading, loadConversations])
 
   useEffect(() => {
-    if (!selectedId || !selectedBusinessId || businessLoading) {
-      setMessages([])
-      return
-    }
+  const conversationBelongsToBusiness = conversations.some(
+    conversation => conversation.id === selectedId
+  )
 
-    void loadMessages(selectedId, selectedBusinessId)
-  }, [
-    selectedId,
-    selectedBusinessId,
-    businessLoading,
-    loadMessages,
-  ])
+  if (
+    !selectedId ||
+    !selectedBusinessId ||
+    businessLoading ||
+    !conversationBelongsToBusiness
+  ) {
+    setMessages([])
+    setMessageLoading(false)
+    return
+  }
+
+  void loadMessages(selectedId, selectedBusinessId)
+}, [
+  selectedId,
+  selectedBusinessId,
+  businessLoading,
+  conversations,
+  loadMessages,
+])
 
   // Load consent whenever the selected customer changes.
   useEffect(() => {
