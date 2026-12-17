@@ -27,5 +27,8 @@
     "eslint-config-next": "16.4.6",
     "tailwindcss": "4.3.3",
     "typescript": "^5"
+  },
+  "allowScripts": {
+    "protobufjs@7.6.6": true
   }
 }
