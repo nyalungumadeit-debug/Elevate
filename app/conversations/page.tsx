@@ -56,6 +56,7 @@ export default function ConversationsPage() {
   const { selectedBusinessId, loading: businessLoading } = useBusiness()
 
   const activeBusinessId = useRef('')
+  const conversationsBusinessId = useRef('')
   const pageRequestId = useRef(0)
 
   const sendRequestRef = useRef<{
@@ -123,6 +124,9 @@ export default function ConversationsPage() {
         activeBusinessId.current !== businessId ||
         pageRequestId.current !== requestId
       ) return
+
+      // Record which workspace owns the conversations currently loaded.
+      conversationsBusinessId.current = businessId
 
       const loaded: Conversation[] = result.conversations ?? []
 
@@ -215,6 +219,9 @@ export default function ConversationsPage() {
   useEffect(() => {
     activeBusinessId.current = selectedBusinessId || ''
 
+    // Invalidate the previous workspace's conversation list immediately.
+    conversationsBusinessId.current = ''
+
     if (businessLoading) return
 
     if (!selectedBusinessId) {
@@ -243,29 +250,30 @@ export default function ConversationsPage() {
   }, [selectedBusinessId, businessLoading, loadConversations])
 
   useEffect(() => {
-  const conversationBelongsToBusiness = conversations.some(
-    conversation => conversation.id === selectedId
-  )
+    const conversationBelongsToBusiness = conversations.some(
+      conversation => conversation.id === selectedId
+    )
 
-  if (
-    !selectedId ||
-    !selectedBusinessId ||
-    businessLoading ||
-    !conversationBelongsToBusiness
-  ) {
-    setMessages([])
-    setMessageLoading(false)
-    return
-  }
+    if (
+      !selectedId ||
+      !selectedBusinessId ||
+      businessLoading ||
+      conversationsBusinessId.current !== selectedBusinessId ||
+      !conversationBelongsToBusiness
+    ) {
+      setMessages([])
+      setMessageLoading(false)
+      return
+    }
 
-  void loadMessages(selectedId, selectedBusinessId)
-}, [
-  selectedId,
-  selectedBusinessId,
-  businessLoading,
-  conversations,
-  loadMessages,
-])
+    void loadMessages(selectedId, selectedBusinessId)
+  }, [
+    selectedId,
+    selectedBusinessId,
+    businessLoading,
+    conversations,
+    loadMessages,
+  ])
 
   // Load consent whenever the selected customer changes.
   useEffect(() => {
