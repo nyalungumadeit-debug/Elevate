@@ -20,9 +20,69 @@ export async function GET(request: Request) {
   return new Response('Verification failed', { status: 403 })
 }
 
+async function readWebhookBody(
+  request: Request,
+  maxBytes = 1024 * 1024
+): Promise<string> {
+  const contentLength = Number(
+    request.headers.get('content-length')
+  )
+
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    throw new Error('PAYLOAD_TOO_LARGE')
+  }
+
+  if (!request.body) {
+    throw new Error('EMPTY_PAYLOAD')
+  }
+
+  const reader = request.body.getReader()
+  const chunks: Uint8Array[] = []
+  let totalBytes = 0
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+
+      if (done) break
+
+      totalBytes += value.byteLength
+
+      if (totalBytes > maxBytes) {
+        await reader.cancel()
+        throw new Error('PAYLOAD_TOO_LARGE')
+      }
+
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+
+  const combined = new Uint8Array(totalBytes)
+  let offset = 0
+
+  for (const chunk of chunks) {
+    combined.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+
+  return new TextDecoder('utf-8', { fatal: true }).decode(combined)
+}
+
 export async function POST(request: Request) {
   try {
-    const body = await request.text()
+    let body: string
+
+try {
+  body = await readWebhookBody(request)
+} catch (error) {
+  if (error instanceof Error && error.message === 'PAYLOAD_TOO_LARGE') {
+    return new Response('Payload too large', { status: 413 })
+  }
+
+  return new Response('Invalid or empty payload', { status: 400 })
+}
     const signature = request.headers.get('x-hub-signature-256')
     const appSecret = process.env.META_APP_SECRET
 
@@ -44,9 +104,40 @@ export async function POST(request: Request) {
       return new Response('Invalid signature', { status: 401 })
     }
 
-    const data = JSON.parse(body)
+    let data: any
 
-    const entries = data.entry ?? []
+try {
+  data = JSON.parse(body)
+} catch {
+  return new Response('Invalid JSON', { status: 400 })
+}
+
+if (
+  !data ||
+  data.object !== 'whatsapp_business_account' ||
+  !Array.isArray(data.entry)
+) {
+  return new Response('Invalid webhook structure', { status: 400 })
+}
+    const entries = data.entry
+
+if (
+  entries.length === 0 ||
+  !entries.every(
+    (entry: any) =>
+      entry &&
+      Array.isArray(entry.changes) &&
+      entry.changes.every(
+        (change: any) =>
+          change &&
+          typeof change === 'object' &&
+          change.value &&
+          typeof change.value === 'object'
+      )
+  )
+) {
+  return new Response('Invalid webhook entries', { status: 400 })
+}
 
     const hasIncomingMessages = entries.some((entry: any) =>
       (entry.changes ?? []).some(
