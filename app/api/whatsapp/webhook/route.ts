@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from 'crypto'
 import OpenAI from 'openai'
 import { createClient } from '@supabase/supabase-js'
+import { reconcilePendingWhatsAppStatus } from '../status-recovery'
 
 export async function GET(request: Request) {
   const url = new URL(request.url)
@@ -253,12 +254,35 @@ if (
           }
 
           if (!existingMessage) {
-            console.warn(
-              'WhatsApp delivery status received before its message was saved:',
-              messageId
-            )
-            continue
-          }
+  const pendingBusinessId =
+    process.env.NEXAFLOW_WHATSAPP_BUSINESS_ID?.trim()
+
+  if (!pendingBusinessId) {
+    throw new Error('WhatsApp business configuration is missing.')
+  }
+
+  const { error: pendingError } = await supabase
+    .from('whatsapp_pending_statuses')
+    .upsert(
+      {
+        business_id: pendingBusinessId,
+        whatsapp_message_id: messageId,
+        delivery_status: newStatus,
+        delivery_status_at: statusDate,
+        delivery_error: deliveryError,
+      },
+      { onConflict: 'whatsapp_message_id' }
+    )
+
+  if (pendingError) {
+    throw new Error(
+      `Pending delivery status save failed: ${pendingError.message}`
+    )
+  }
+
+  console.log('Early WhatsApp delivery status saved:', messageId)
+  continue
+}
 
           const statusRank: Record<string, number> = {
             sent: 1,

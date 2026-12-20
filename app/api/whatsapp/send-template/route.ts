@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import { reconcilePendingWhatsAppStatus } from '../status-recovery'
 
 type AdminClient = ReturnType<typeof createClient<any>>
 
@@ -498,6 +499,20 @@ export async function POST(request: NextRequest) {
     if (saveError) {
       console.error('Template message history save error:', saveError)
     }
+    if (!saveError) {
+  try {
+    await reconcilePendingWhatsAppStatus(
+      admin,
+      metaMessageId,
+      businessId
+    )
+  } catch (recoveryError) {
+    console.error(
+      'Pending WhatsApp status recovery failed:',
+      recoveryError
+    )
+  }
+}
 
     return NextResponse.json({
       success: true,
