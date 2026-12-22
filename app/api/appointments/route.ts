@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import { parsePhoneNumber } from 'libphonenumber-js/max'
 
 function getSupabaseClient(token: string) {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim()
@@ -208,6 +209,26 @@ export async function POST(request: Request) {
 
     const name = customer_name.trim()
     const phone = customer_phone.trim()
+    let parsedPhone
+
+    try {
+      parsedPhone = parsePhoneNumber(phone)
+    } catch {
+      parsedPhone = undefined
+    }
+
+    if (
+      !parsedPhone ||
+      !parsedPhone.isPossible() ||
+      !parsedPhone.isValid()
+    ) {
+      return NextResponse.json(
+        { error: 'Enter a valid international phone number.' },
+        { status: 400 }
+      )
+    }
+
+    const canonicalPhone = parsedPhone.number
     const email = typeof customer_email === 'string'
       ? customer_email.trim().toLowerCase()
       : ''

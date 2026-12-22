@@ -81,7 +81,7 @@ export default function Dashboard() {
           setIsLoading(businessLoading)
           return
         }
-
+        
         const headers = {
           Authorization: `Bearer ${data.session.access_token}`,
           'x-business-id': selectedBusinessId,
@@ -99,10 +99,21 @@ const [result, appointmentsResult, salesResult] = await Promise.all([
   appointmentsResponse.json(),
   salesResponse.json(),
 ])
-        if (!salesResponse.ok) {
-          throw new Error(salesResult.error || 'Unable to load sales information.')
-        }
+       if (!response.ok) {
+  throw new Error(result.error || 'Unable to load leads.')
+}
 
+if (!appointmentsResponse.ok) {
+  throw new Error(
+    appointmentsResult.error || 'Unable to load appointments.'
+  )
+}
+
+if (!salesResponse.ok) {
+  throw new Error(
+    salesResult.error || 'Unable to load sales information.'
+  )
+}
         if (
           typeof salesResult.totalSales !== 'number' ||
           typeof salesResult.revenueReceived !== 'number' ||

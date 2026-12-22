@@ -6,6 +6,8 @@ import type { FormEvent, CSSProperties } from 'react'
 import Link from 'next/link'
 import { supabase } from '../supabase'
 import { useBusiness } from '../components/BusinessContextProvider'
+import PhoneNumberInput from '@/app/components/PhoneNumberInput'
+import { parsePhoneNumber } from 'libphonenumber-js/max'
 
 type Lead = {
   id: string
@@ -175,6 +177,22 @@ export default function LeadsPage() {
 
     if (businessLoading || !selectedBusinessId) {
       setError('Please wait for a business to be selected before saving.')
+      return
+    }
+    let parsedPhone
+
+    try {
+      parsedPhone = parsePhoneNumber(phone, { extract: false })
+    } catch {
+      parsedPhone = undefined
+    }
+
+   if (
+      !parsedPhone ||
+      !parsedPhone.isPossible() ||
+      !parsedPhone.isValid()
+    ) {
+      setError('Enter a valid international phone number.')
       return
     }
 
@@ -361,14 +379,11 @@ export default function LeadsPage() {
 
             <label style={styles.label}>
               Phone Number
-              <input
-                style={styles.input}
-                type="tel"
-                value={phone}
-                onChange={(event) => setPhone(event.target.value)}
-                placeholder="Enter phone number"
-                required
-              />
+              <PhoneNumberInput
+  value={phone}
+  onChange={setPhone}
+  required
+/>
             </label>
 
             <label style={styles.label}>

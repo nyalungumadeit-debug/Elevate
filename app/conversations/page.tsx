@@ -5,6 +5,7 @@ import { useEffect, useState, useCallback, useRef } from 'react'
 import type { CSSProperties, KeyboardEvent } from 'react'
 import { supabase } from '../supabase'
 import { useBusiness } from '../components/BusinessContextProvider'
+import { parsePhoneNumber } from 'libphonenumber-js'
 
 type Message = {
   id: string
@@ -12,6 +13,42 @@ type Message = {
   direction: 'incoming' | 'outgoing'
   message_text: string
   created_at: string
+}
+function formatCustomerPhone(phone: string) {
+  try {
+    const parsed = parsePhoneNumber(phone, 'ZA')
+
+    if (!parsed) {
+      return {
+        formatted: phone,
+        country: 'Unknown country',
+        flag: '🌐',
+      }
+    }
+
+    const countryCode = parsed.country
+    const country = countryCode
+      ? new Intl.DisplayNames(['en'], { type: 'region' }).of(countryCode) ?? countryCode
+      : `+${parsed.countryCallingCode}`
+
+    const flag = countryCode
+      ? String.fromCodePoint(
+          ...countryCode.split('').map(char => 127397 + char.charCodeAt(0))
+        )
+      : '🌐'
+
+    return {
+      formatted: parsed.formatInternational(),
+      country,
+      flag,
+    }
+  } catch {
+    return {
+      formatted: phone,
+      country: 'Unknown country',
+      flag: '🌐',
+    }
+  }
 }
 
 type Conversation = {
@@ -755,7 +792,8 @@ export default function ConversationsPage() {
                 >
                   <div style={styles.customerTop}>
                     <strong style={styles.customerPhone}>
-                      {conversation.customer_phone}
+                      {formatCustomerPhone(conversation.customer_phone).flag}{' '}
+{formatCustomerPhone(conversation.customer_phone).formatted}
                     </strong>
                     <span style={styles.messageCount}>
                       {conversation.messageCount} messages
@@ -845,7 +883,11 @@ export default function ConversationsPage() {
                     </button>
 
                     <h2 style={styles.chatTitle}>
-                      {selectedConversation.customer_phone}
+                      {formatCustomerPhone(selectedConversation.customer_phone).flag}{' '}
+{formatCustomerPhone(selectedConversation.customer_phone).flag}{' '}
+{formatCustomerPhone(selectedConversation.customer_phone).formatted}
+{' · '}
+{formatCustomerPhone(selectedConversation.customer_phone).country}
                     </h2>
                     <p style={styles.chatSubtitle}>
                       WhatsApp conversation

@@ -6,6 +6,8 @@ import type { FormEvent, CSSProperties } from 'react'
 import Link from 'next/link'
 import { supabase } from '../supabase'
 import { useBusiness } from '../components/BusinessContextProvider'
+import PhoneNumberInput from '@/app/components/PhoneNumberInput'
+import { parsePhoneNumber } from 'libphonenumber-js/max'
 
 type Appointment = {
   id: string
@@ -144,6 +146,23 @@ export default function AppointmentsPage() {
 
     if (businessLoading || !selectedBusinessId) {
       setError('Please select a business before creating an appointment.')
+      return
+    }
+
+    let parsedPhone
+
+    try {
+      parsedPhone = parsePhoneNumber(customerPhone, { extract: false })
+    } catch {
+      parsedPhone = undefined
+    }
+
+    if (
+      !parsedPhone ||
+      !parsedPhone.isPossible() ||
+      !parsedPhone.isValid()
+    ) {
+      setError('Enter a valid international phone number.')
       return
     }
 
@@ -369,12 +388,9 @@ export default function AppointmentsPage() {
 
             <label style={styles.label}>
               Phone Number
-              <input
-                style={styles.input}
-                type="tel"
+              <PhoneNumberInput
                 value={customerPhone}
-                onChange={(event) => setCustomerPhone(event.target.value)}
-                placeholder="Enter phone number"
+                onChange={setCustomerPhone}
                 required
               />
             </label>
