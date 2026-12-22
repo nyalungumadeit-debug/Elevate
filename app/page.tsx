@@ -50,6 +50,7 @@ const features = [
 export default function Dashboard() {
   const { selectedBusinessId, loading: businessLoading } = useBusiness()
 
+  const [authChecked, setAuthChecked] = useState(false)
   const [totalLeads, setTotalLeads] = useState<number | null>(null)
   const [qualifiedLeads, setQualifiedLeads] = useState<number | null>(null)
   const [totalAppointments, setTotalAppointments] = useState<number | null>(null)
@@ -66,54 +67,57 @@ export default function Dashboard() {
 
     async function loadDashboard() {
       try {
-        setIsLoading(true)
-
         const { data, error } = await supabase.auth.getSession()
 
-        if (error) throw new Error(error.message)
-
-        if (!data.session) {
+        if (error || !data.session) {
           window.location.replace('/login')
           return
         }
 
+        if (active) {
+          setAuthChecked(true)
+        }
+
         if (businessLoading || !selectedBusinessId) {
-          setIsLoading(businessLoading)
           return
         }
-        
+
+        setIsLoading(true)
+
         const headers = {
           Authorization: `Bearer ${data.session.access_token}`,
           'x-business-id': selectedBusinessId,
         }
 
         const [response, appointmentsResponse, salesResponse] =
-  await Promise.all([
-    fetch('/api/leads', { headers }),
-    fetch('/api/appointments', { headers }),
-    fetch('/api/sales', { headers }),
-  ])
+          await Promise.all([
+            fetch('/api/leads', { headers }),
+            fetch('/api/appointments', { headers }),
+            fetch('/api/sales', { headers }),
+          ])
 
-const [result, appointmentsResult, salesResult] = await Promise.all([
-  response.json(),
-  appointmentsResponse.json(),
-  salesResponse.json(),
-])
-       if (!response.ok) {
-  throw new Error(result.error || 'Unable to load leads.')
-}
+        const [result, appointmentsResult, salesResult] = await Promise.all([
+          response.json(),
+          appointmentsResponse.json(),
+          salesResponse.json(),
+        ])
 
-if (!appointmentsResponse.ok) {
-  throw new Error(
-    appointmentsResult.error || 'Unable to load appointments.'
-  )
-}
+        if (!response.ok) {
+          throw new Error(result.error || 'Unable to load leads.')
+        }
 
-if (!salesResponse.ok) {
-  throw new Error(
-    salesResult.error || 'Unable to load sales information.'
-  )
-}
+        if (!appointmentsResponse.ok) {
+          throw new Error(
+            appointmentsResult.error || 'Unable to load appointments.'
+          )
+        }
+
+        if (!salesResponse.ok) {
+          throw new Error(
+            salesResult.error || 'Unable to load sales information.'
+          )
+        }
+
         if (
           typeof salesResult.totalSales !== 'number' ||
           typeof salesResult.revenueReceived !== 'number' ||
@@ -199,6 +203,15 @@ if (!salesResponse.ok) {
   const formatNumber = (value: number | null) => {
     if (value === null) return isLoading ? 'Loading...' : '—'
     return value
+  }
+
+  // Do not render the dashboard until authentication is confirmed.
+  if (!authChecked) {
+    return (
+      <main style={styles.loadingPage}>
+        <p style={styles.loadingText}>Checking your session...</p>
+      </main>
+    )
   }
 
   return (
@@ -307,6 +320,19 @@ if (!salesResponse.ok) {
 }
 
 const styles: Record<string, React.CSSProperties> = {
+  loadingPage: {
+    minHeight: '100vh',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    background: '#080d19',
+    color: '#ffffff',
+    fontFamily: 'Arial, sans-serif',
+  },
+  loadingText: {
+    color: '#8d9bb1',
+    fontSize: '15px',
+  },
   page: {
     minHeight: '100vh',
     display: 'flex',
