@@ -1,13 +1,14 @@
 import { NextResponse } from 'next/server'
 import OpenAI from 'openai'
 import { createClient } from '@supabase/supabase-js'
+import { Redis } from '@upstash/redis'
+import { Ratelimit } from '@upstash/ratelimit'
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export async function POST(request: Request) {
   try {
-    // Validate authentication token.
     const authorization = request.headers.get('authorization') || ''
 
     if (!authorization.startsWith('Bearer ')) {
@@ -26,7 +27,6 @@ export async function POST(request: Request) {
       )
     }
 
-    // Validate selected business.
     const businessId = request.headers.get('x-business-id')?.trim()
 
     if (!businessId || !UUID_REGEX.test(businessId)) {
@@ -36,21 +36,27 @@ export async function POST(request: Request) {
       )
     }
 
-    // Check required environment configuration.
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
     const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
     const openaiApiKey = process.env.OPENAI_API_KEY
+    const redisUrl = process.env.UPSTASH_REDIS_REST_URL
+    const redisToken = process.env.UPSTASH_REDIS_REST_TOKEN
 
-    if (!supabaseUrl || !supabaseAnonKey || !openaiApiKey) {
+    if (
+      !supabaseUrl ||
+      !supabaseAnonKey ||
+      !openaiApiKey ||
+      !redisUrl ||
+      !redisToken
+    ) {
       console.error('AI response endpoint configuration is incomplete.')
 
       return NextResponse.json(
         { error: 'The AI service is temporarily unavailable.' },
-        { status: 500 }
+        { status: 503 }
       )
     }
 
-    // Authenticate the user.
     const supabase = createClient(supabaseUrl, supabaseAnonKey, {
       auth: {
         autoRefreshToken: false,
@@ -70,7 +76,6 @@ export async function POST(request: Request) {
       )
     }
 
-    // Confirm the authenticated user belongs to the selected business.
     const { data: membership, error: membershipError } = await supabase
       .from('business_members')
       .select('business_id')
@@ -94,7 +99,57 @@ export async function POST(request: Request) {
       )
     }
 
-    // Limit request size before parsing JSON.
+    // Allow at most 10 AI requests per authenticated user per minute.
+    const redis = new Redis({
+      url: redisUrl,
+      token: redisToken,
+    })
+
+    const ratelimit = new Ratelimit({
+      redis,
+      limiter: Ratelimit.slidingWindow(10, '1 m'),
+      prefix: 'nexaflow:ai-response',
+    })
+
+    let rateLimitResult
+
+    try {
+      rateLimitResult = await ratelimit.limit(user.id)
+    } catch {
+      console.error('AI response rate limiter unavailable.')
+
+      return NextResponse.json(
+        { error: 'The AI service is temporarily unavailable.' },
+        { status: 503 }
+      )
+    }
+
+    if (!rateLimitResult.success) {
+      const retryAfter = Math.max(
+        1,
+        Math.ceil((rateLimitResult.reset - Date.now()) / 1000)
+      )
+
+      return NextResponse.json(
+        { error: 'Too many AI requests. Please try again shortly.' },
+        {
+          status: 429,
+          headers: {
+            'Retry-After': String(retryAfter),
+          },
+        }
+      )
+    }
+
+    const contentLength = Number(request.headers.get('content-length') || 0)
+
+    if (contentLength > 12000) {
+      return NextResponse.json(
+        { error: 'The request is too large.' },
+        { status: 413 }
+      )
+    }
+
     const rawBody = await request.text()
 
     if (rawBody.length > 12000) {
@@ -143,7 +198,6 @@ export async function POST(request: Request) {
       )
     }
 
-    // Generate the AI response.
     const openai = new OpenAI({
       apiKey: openaiApiKey,
       timeout: 30000,
