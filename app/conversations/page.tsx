@@ -792,9 +792,8 @@ export default function ConversationsPage() {
                 >
                   <div style={styles.customerTop}>
                     <strong style={styles.customerPhone}>
-                      {formatCustomerPhone(conversation.customer_phone).flag}{' '}
-{formatCustomerPhone(conversation.customer_phone).formatted}
-                    </strong>
+  {formatCustomerPhone(conversation.customer_phone).formatted}
+</strong>
                     <span style={styles.messageCount}>
                       {conversation.messageCount} messages
                     </span>
@@ -883,7 +882,6 @@ export default function ConversationsPage() {
                     </button>
 
                     <h2 style={styles.chatTitle}>
-                      {formatCustomerPhone(selectedConversation.customer_phone).flag}{' '}
 {formatCustomerPhone(selectedConversation.customer_phone).flag}{' '}
 {formatCustomerPhone(selectedConversation.customer_phone).formatted}
 {' · '}
