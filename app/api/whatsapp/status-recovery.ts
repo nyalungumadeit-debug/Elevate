@@ -19,21 +19,45 @@ export async function reconcilePendingWhatsAppStatus(
 
   if (!pending) return
 
-  const { data: message, error: messageError } = await client
-    .from('whatsapp_messages')
-    .select('id, delivery_status, delivery_status_at')
-    .eq('whatsapp_message_id', messageId)
-    .eq('business_id', businessId)
-    .eq('direction', 'outgoing')
-    .maybeSingle()
+  let message: any = null
 
-  if (messageError) {
-    throw new Error(
-      `Outgoing message lookup failed: ${messageError.message}`
-    )
+  // Retry briefly because the webhook and send route can finish
+  // their database writes at nearly the same time.
+  const maxAttempts = 6
+  const retryDelayMs = 250
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const { data, error } = await client
+      .from('whatsapp_messages')
+      .select('id, delivery_status, delivery_status_at')
+      .eq('whatsapp_message_id', messageId)
+      .eq('business_id', businessId)
+      .eq('direction', 'outgoing')
+      .maybeSingle()
+
+    if (error) {
+      throw new Error(
+        `Outgoing message lookup failed: ${error.message}`
+      )
+    }
+
+    if (data) {
+      message = data
+      break
+    }
+
+    if (attempt < maxAttempts) {
+      await new Promise((resolve) =>
+        setTimeout(resolve, retryDelayMs)
+      )
+    }
   }
 
-  if (!message) return
+  if (!message) {
+    throw new Error(
+      `Outgoing message ${messageId} was not found after ${maxAttempts} reconciliation attempts.`
+    )
+  }
 
   const ranks: Record<string, number> = {
     sent: 1,
@@ -43,8 +67,9 @@ export async function reconcilePendingWhatsAppStatus(
   }
 
   const currentRank = message.delivery_status
-  ? ranks[message.delivery_status] ?? 0
-  : 0
+    ? ranks[message.delivery_status] ?? 0
+    : 0
+
   const pendingRank = ranks[pending.delivery_status] ?? 0
 
   const currentTime = message.delivery_status_at

@@ -274,14 +274,20 @@ if (
       { onConflict: 'whatsapp_message_id' }
     )
 
-  if (pendingError) {
-    throw new Error(
-      `Pending delivery status save failed: ${pendingError.message}`
-    )
-  }
+ if (pendingError) {
+  throw new Error(
+    `Pending delivery status save failed: ${pendingError.message}`
+  )
+}
 
-  console.log('Early WhatsApp delivery status saved:', messageId)
-  continue
+await reconcilePendingWhatsAppStatus(
+  supabase,
+  messageId,
+  pendingBusinessId
+)
+
+console.log('Early WhatsApp delivery status saved:', messageId)
+continue
 }
 
           const statusRank: Record<string, number> = {
@@ -603,6 +609,20 @@ if (
                 outgoingError.message
               )
             }
+            if (!outgoingError && outgoingMessageId) {
+  try {
+    await reconcilePendingWhatsAppStatus(
+      supabase,
+      outgoingMessageId,
+      businessId
+    )
+  } catch (recoveryError) {
+    console.error(
+      'Pending WhatsApp status recovery failed:',
+      recoveryError
+    )
+  }
+}
 
             await supabase
               .from('whatsapp_conversations')
