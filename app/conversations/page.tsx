@@ -14,6 +14,7 @@ type Message = {
   message_text: string
   created_at: string
 }
+
 function formatCustomerPhone(phone: string) {
   try {
     const parsed = parsePhoneNumber(phone, 'ZA')
@@ -95,6 +96,7 @@ export default function ConversationsPage() {
   const activeBusinessId = useRef('')
   const conversationsBusinessId = useRef('')
   const pageRequestId = useRef(0)
+  const messageRequestId = useRef(0)
 
   const sendRequestRef = useRef<{
     conversationId: string
@@ -162,7 +164,6 @@ export default function ConversationsPage() {
         pageRequestId.current !== requestId
       ) return
 
-      // Record which workspace owns the conversations currently loaded.
       conversationsBusinessId.current = businessId
 
       const loaded: Conversation[] = result.conversations ?? []
@@ -178,7 +179,9 @@ export default function ConversationsPage() {
         )
       } else {
         setSelectedId('')
+        messageRequestId.current += 1
         setMessages([])
+        setMessageLoading(false)
       }
     } catch (err) {
       if (
@@ -189,9 +192,12 @@ export default function ConversationsPage() {
       setError(
         err instanceof Error ? err.message : 'Unable to load conversations.'
       )
+      conversationsBusinessId.current = ''
+      messageRequestId.current += 1
       setConversations([])
       setSelectedId('')
       setMessages([])
+      setMessageLoading(false)
     } finally {
       if (
         activeBusinessId.current === businessId &&
@@ -205,11 +211,16 @@ export default function ConversationsPage() {
 
   const loadMessages = useCallback(async (
     conversationId: string,
-    businessId: string
+    businessId: string,
+    showLoading = true
   ) => {
     if (!conversationId || !businessId) return
 
-    setMessageLoading(true)
+    const requestId = ++messageRequestId.current
+
+    if (showLoading) {
+      setMessageLoading(true)
+    }
 
     try {
       const { data, error: sessionError } =
@@ -236,18 +247,27 @@ export default function ConversationsPage() {
         throw new Error(result.error || 'Unable to load messages.')
       }
 
-      if (activeBusinessId.current !== businessId) return
+      if (
+        activeBusinessId.current !== businessId ||
+        messageRequestId.current !== requestId
+      ) return
 
       setMessages(result.messages ?? [])
     } catch (err) {
-      if (activeBusinessId.current !== businessId) return
+      if (
+        activeBusinessId.current !== businessId ||
+        messageRequestId.current !== requestId
+      ) return
 
       setError(
         err instanceof Error ? err.message : 'Unable to load messages.'
       )
       setMessages([])
     } finally {
-      if (activeBusinessId.current === businessId) {
+      if (
+        activeBusinessId.current === businessId &&
+        messageRequestId.current === requestId
+      ) {
         setMessageLoading(false)
       }
     }
@@ -256,8 +276,10 @@ export default function ConversationsPage() {
   useEffect(() => {
     activeBusinessId.current = selectedBusinessId || ''
 
-    // Invalidate the previous workspace's conversation list immediately.
+    // Invalidate requests from the previous workspace.
     conversationsBusinessId.current = ''
+    pageRequestId.current += 1
+    messageRequestId.current += 1
 
     if (businessLoading) return
 
@@ -286,18 +308,27 @@ export default function ConversationsPage() {
     void loadConversations(selectedBusinessId, 1)
   }, [selectedBusinessId, businessLoading, loadConversations])
 
+  // Load messages only when the selected conversation changes.
+  // A conversation-list refresh alone must not trigger another message fetch.
   useEffect(() => {
-    const conversationBelongsToBusiness = conversations.some(
-      conversation => conversation.id === selectedId
-    )
-
     if (
       !selectedId ||
       !selectedBusinessId ||
       businessLoading ||
-      conversationsBusinessId.current !== selectedBusinessId ||
-      !conversationBelongsToBusiness
+      conversationsBusinessId.current !== selectedBusinessId
     ) {
+      messageRequestId.current += 1
+      setMessages([])
+      setMessageLoading(false)
+      return
+    }
+
+    const conversationBelongsToBusiness = conversations.some(
+      conversation => conversation.id === selectedId
+    )
+
+    if (!conversationBelongsToBusiness) {
+      messageRequestId.current += 1
       setMessages([])
       setMessageLoading(false)
       return
@@ -308,7 +339,6 @@ export default function ConversationsPage() {
     selectedId,
     selectedBusinessId,
     businessLoading,
-    conversations,
     loadMessages,
   ])
 
@@ -401,6 +431,7 @@ export default function ConversationsPage() {
     ) return
 
     setLoading(true)
+    messageRequestId.current += 1
     setMessages([])
     setMessageLoading(false)
 
@@ -471,9 +502,23 @@ export default function ConversationsPage() {
 
       sendRequestRef.current = null
 
-      if (activeBusinessId.current !== businessId) return
+      if (
+        activeBusinessId.current !== businessId ||
+        selectedId !== conversationId
+      ) return
 
       setMessageDraft('')
+
+      // The manual reply pauses AI. Update the badge locally instead of
+      // reloading the conversation list and causing another message fetch.
+      setConversations(current =>
+        current.map(conversation =>
+          conversation.id === conversationId
+            ? { ...conversation, handling_mode: 'human' }
+            : conversation
+        )
+      )
+
       setNotice(
         result.alreadyProcessed
           ? 'This message was already processed. AI remains paused for this conversation.'
@@ -482,8 +527,9 @@ export default function ConversationsPage() {
             : 'Message sent. AI is now paused for this conversation.'
       )
 
-      await loadMessages(conversationId, businessId)
-      await loadConversations(businessId, pagination.page)
+      // Refresh the message history without showing the loading state.
+      // This is the only message fetch triggered by a successful send.
+      await loadMessages(conversationId, businessId, false)
     } catch (err) {
       if (!requestAttempted) {
         sendRequestRef.current = null
@@ -792,8 +838,8 @@ export default function ConversationsPage() {
                 >
                   <div style={styles.customerTop}>
                     <strong style={styles.customerPhone}>
-  {formatCustomerPhone(conversation.customer_phone).formatted}
-</strong>
+                      {formatCustomerPhone(conversation.customer_phone).formatted}
+                    </strong>
                     <span style={styles.messageCount}>
                       {conversation.messageCount} messages
                     </span>
@@ -882,10 +928,10 @@ export default function ConversationsPage() {
                     </button>
 
                     <h2 style={styles.chatTitle}>
-{formatCustomerPhone(selectedConversation.customer_phone).flag}{' '}
-{formatCustomerPhone(selectedConversation.customer_phone).formatted}
-{' · '}
-{formatCustomerPhone(selectedConversation.customer_phone).country}
+                      {formatCustomerPhone(selectedConversation.customer_phone).flag}{' '}
+                      {formatCustomerPhone(selectedConversation.customer_phone).formatted}
+                      {' · '}
+                      {formatCustomerPhone(selectedConversation.customer_phone).country}
                     </h2>
                     <p style={styles.chatSubtitle}>
                       WhatsApp conversation
