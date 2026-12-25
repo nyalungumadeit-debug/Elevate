@@ -143,11 +143,17 @@ export function BusinessProvider({ children }: { children: ReactNode }) {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(() => {
-      setTimeout(() => {
-        void refreshBusinesses()
-      }, 0)
-    })
+    } = supabase.auth.onAuthStateChange((event) => {
+  if (
+    event === 'SIGNED_IN' ||
+    event === 'SIGNED_OUT' ||
+    event === 'USER_UPDATED'
+  ) {
+    setTimeout(() => {
+      void refreshBusinesses()
+    }, 0)
+  }
+})
 
     return () => subscription.unsubscribe()
   }, [refreshBusinesses])
