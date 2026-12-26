@@ -46,16 +46,21 @@ export default function RevenueDashboard() {
   const [expenses, setExpenses] = useState<Expense[]>([])
   const [dataBusinessId, setDataBusinessId] = useState('')
   const [period, setPeriod] = useState<Period>('30days')
+  const [currentDate, setCurrentDate] = useState<Date | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [authChecked, setAuthChecked] = useState(false)
   const [error, setError] = useState('')
 
-  // Never display financial records belonging to a previously selected business.
   const visibleSales =
     dataBusinessId === selectedBusinessId ? sales : []
 
   const visibleExpenses =
     dataBusinessId === selectedBusinessId ? expenses : []
+
+  // Read the current date in the browser after mounting.
+  useEffect(() => {
+    setCurrentDate(new Date())
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -199,7 +204,9 @@ export default function RevenueDashboard() {
   }
 
   const trendPoints = useMemo(() => {
-    const now = new Date()
+    if (!currentDate) return []
+
+    const now = currentDate
     const points: TrendPoint[] = []
     const totals = new Map<
       string,
@@ -278,7 +285,7 @@ export default function RevenueDashboard() {
       ...point,
       ...(totals.get(point.key) || { sales: 0, expenses: 0 }),
     }))
-  }, [visibleSales, visibleExpenses, period])
+  }, [visibleSales, visibleExpenses, period, currentDate])
 
   const periodSales = trendPoints.reduce(
     (sum, point) => sum + point.sales,
@@ -412,7 +419,7 @@ export default function RevenueDashboard() {
             </span>
           </div>
 
-          {isLoading ? (
+          {isLoading || !currentDate ? (
             <p style={styles.emptyText}>Loading financial trends...</p>
           ) : (
             <div style={styles.chart}>
