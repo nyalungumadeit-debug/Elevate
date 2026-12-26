@@ -300,7 +300,7 @@ export async function POST(request: Request) {
         business_id: selectedBusiness.businessId,
         customer_name: name,
         customer_email: email || null,
-        customer_phone: phone,
+        customer_phone: canonicalPhone,
         appointment_date: date,
         appointment_time: time,
         service: cleanService,

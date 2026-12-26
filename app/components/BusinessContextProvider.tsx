@@ -13,6 +13,7 @@ import { supabase } from '../supabase'
 type Business = {
   id: string
   name: string
+  currency: string
   role: string
 }
 
@@ -96,7 +97,7 @@ export function BusinessProvider({ children }: { children: ReactNode }) {
 
       const { data: businessData, error: businessError } = await supabase
         .from('businesses')
-        .select('id, name')
+        .select('id, name, currency')
         .in('id', businessIds)
 
       if (businessError) throw businessError
@@ -104,6 +105,7 @@ export function BusinessProvider({ children }: { children: ReactNode }) {
       const result: Business[] = (businessData || []).map((business) => ({
         id: business.id,
         name: business.name,
+        currency: business.currency || 'USD',
         role:
           memberships?.find(
             (membership) => membership.business_id === business.id
@@ -144,16 +146,16 @@ export function BusinessProvider({ children }: { children: ReactNode }) {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event) => {
-  if (
-    event === 'SIGNED_IN' ||
-    event === 'SIGNED_OUT' ||
-    event === 'USER_UPDATED'
-  ) {
-    setTimeout(() => {
-      void refreshBusinesses()
-    }, 0)
-  }
-})
+      if (
+        event === 'SIGNED_IN' ||
+        event === 'SIGNED_OUT' ||
+        event === 'USER_UPDATED'
+      ) {
+        setTimeout(() => {
+          void refreshBusinesses()
+        }, 0)
+      }
+    })
 
     return () => subscription.unsubscribe()
   }, [refreshBusinesses])

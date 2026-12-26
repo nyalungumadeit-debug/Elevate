@@ -10,6 +10,8 @@ const navigation = [
   { label: 'Conversations', href: '/conversations' },
   { label: 'Appointments', href: '/appointments' },
   { label: 'Sales Management', href: '/sales' },
+  { label: 'Expenses', href: '/expenses' },
+  { label: 'Revenue Dashboard', href: '/revenue' },
   { label: 'Follow-ups', href: '/follow-ups' },
 ]
 
